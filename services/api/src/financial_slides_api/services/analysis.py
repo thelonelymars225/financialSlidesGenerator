@@ -23,6 +23,8 @@ from financial_slides_api.domain.analysis import (
     ProviderFailureCode,
     ProviderTelemetry,
     SourceNumber,
+    stated_scale,
+    with_stated_scale,
 )
 from financial_slides_api.domain.presentation import (
     PresentationDensity,
@@ -320,6 +322,31 @@ def grounding_errors(
     return tuple(errors)
 
 
+_PER_UNIT = re.compile(r"\bper\b", flags=re.IGNORECASE)
+
+
+def show_stated_scale(analysis: dict[str, Any], request: AnalysisRequest) -> dict[str, Any]:
+    """Add the source's stated scale to unscaled currency amounts, for display only.
+
+    Reports often state "All amounts in millions" once and then write "SAR 350,210".
+    The value checks compare the number itself, so only displayedValue changes.
+    Per-share and other per-unit figures keep their own wording.
+    """
+
+    scale = stated_scale(block.text for block in request.blocks)
+    if not scale:
+        return analysis
+    for metric in analysis.get("metrics", ()):
+        unit = metric.get("unit", {})
+        if (
+            unit.get("kind") == "currency"
+            and unit.get("scaleFactor") == 1
+            and not _PER_UNIT.search(metric.get("name", ""))
+        ):
+            metric["displayedValue"] = with_stated_scale(metric["displayedValue"], scale)
+    return analysis
+
+
 def _schema_errors(
     validator: Draft202012Validator,
     value: dict[str, Any],
@@ -456,7 +483,7 @@ class FinancialAnalysisService:
             validation_errors = schema_errors + evidence_errors + density_errors
             if not validation_errors:
                 return AnalysisResult(
-                    analysis=response.output,
+                    analysis=show_stated_scale(response.output, request),
                     telemetry=AnalysisTelemetry(
                         provider=totals.provider,
                         model=totals.model,
@@ -512,7 +539,7 @@ class FinancialAnalysisService:
                         ),
                     )
                     return AnalysisResult(
-                        analysis=fallback.output,
+                        analysis=show_stated_scale(fallback.output, request),
                         telemetry=AnalysisTelemetry(
                             provider=totals.provider,
                             model=totals.model,

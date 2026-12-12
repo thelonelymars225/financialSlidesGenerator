@@ -1,5 +1,7 @@
 """Immutable financial-analysis models and typed failures."""
 
+import re
+from collections.abc import Iterable
 from dataclasses import dataclass
 from enum import StrEnum
 from typing import Any
@@ -8,6 +10,38 @@ from financial_slides_api.domain.presentation import (
     DensityConstraints,
     PresentationDensity,
 )
+
+
+_SCALE_STATEMENT = re.compile(
+    r"\bamounts?\s+(?:are\s+)?in\s+(thousands|millions|billions)\b", flags=re.IGNORECASE
+)
+_SCALES = {"thousands": "thousand", "millions": "million", "billions": "billion"}
+_SCALE_WORD = re.compile(
+    r"\b(?:thousands?|millions?|billions?|trillions?|bn|mn|mm|m|k)\b", flags=re.IGNORECASE
+)
+
+
+def is_scale_statement(text: str) -> bool:
+    return bool(_SCALE_STATEMENT.search(text))
+
+
+def stated_scale(texts: Iterable[str]) -> str | None:
+    """Return the one scale a source states for its amounts ("All amounts in millions")."""
+
+    stated = {match.lower() for text in texts for match in _SCALE_STATEMENT.findall(text)}
+    return _SCALES[stated.pop()] if len(stated) == 1 else None
+
+
+def with_stated_scale(displayed: str, scale: str | None) -> str:
+    """Show the document's stated scale beside a currency amount that carries none.
+
+    "SAR 416,290" in a report whose amounts are in millions is shown as
+    "SAR 416,290 million", so it is not read as 416 thousand.
+    """
+
+    if not scale or _SCALE_WORD.search(displayed):
+        return displayed
+    return f"{displayed} {scale}"
 
 
 class AnalysisFailureCode(StrEnum):
