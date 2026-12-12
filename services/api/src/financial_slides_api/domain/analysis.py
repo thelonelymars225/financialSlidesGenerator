@@ -24,6 +24,7 @@ class AnalysisFailureCode(StrEnum):
     CANCELLED = "cancelled"
     INVALID_OUTPUT = "invalid_output"
     UNGROUNDED_OUTPUT = "ungrounded_output"
+    INSUFFICIENT_EVIDENCE = "insufficient_evidence"
 
 
 class AnalysisError(Exception):

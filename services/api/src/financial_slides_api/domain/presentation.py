@@ -92,7 +92,13 @@ def resolve_density_profile(
     return profile, DENSITY_PROFILES[profile]
 
 
+MIN_SLIDE_COUNT = 4
+MAX_SLIDE_COUNT = 20
+
+
 def resolve_slide_count(requested: int) -> int:
-    if not 4 <= requested <= 20:
-        raise ValueError("slide_count must be between 4 and 20")
+    if not MIN_SLIDE_COUNT <= requested <= MAX_SLIDE_COUNT:
+        raise ValueError(
+            f"slide_count must be between {MIN_SLIDE_COUNT} and {MAX_SLIDE_COUNT}"
+        )
     return requested

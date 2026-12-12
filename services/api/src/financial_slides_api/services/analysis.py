@@ -149,7 +149,7 @@ def build_analysis_request(
     *,
     max_input_characters: int = MAX_ANALYSIS_INPUT_CHARACTERS,
 ) -> AnalysisRequest:
-    """Keep numeric evidence and nearby context within a predictable input budget."""
+    """Keep numeric evidence, nearby context, and narrative within an input budget."""
 
     profile, constraints = resolve_density_profile(density)
 
@@ -175,21 +175,35 @@ def build_analysis_request(
             "financial evidence exceeds the analysis input limit",
         )
 
-    selected_indexes = set(evidence_indexes)
-    if evidence_indexes:
-        for index in evidence_indexes:
-            for neighbor in (index - 1, index + 1):
-                if (
-                    0 <= neighbor < len(all_blocks)
-                    and all_blocks[neighbor].page_number == all_blocks[index].page_number
-                ):
-                    selected_indexes.add(neighbor)
-    else:
-        selected_indexes.update(range(len(all_blocks)))
+    # Context priority: blocks next to a figure first, then narrative from across the
+    # document (management commentary, risks, strategy), taking the first blocks of
+    # every page before later blocks of any page so coverage is not front-loaded.
+    adjacent_indexes = {
+        neighbor
+        for index in evidence_indexes
+        for neighbor in (index - 1, index + 1)
+        if 0 <= neighbor < len(all_blocks)
+        and all_blocks[neighbor].page_number == all_blocks[index].page_number
+    } - evidence_indexes
+    position_in_page: dict[int, int] = {}
+    positions: list[int] = []
+    for block in all_blocks:
+        positions.append(position_in_page.get(block.page_number, 0))
+        position_in_page[block.page_number] = positions[-1] + 1
+    narrative_indexes = sorted(
+        (
+            index
+            for index, block in enumerate(all_blocks)
+            if index not in evidence_indexes
+            and index not in adjacent_indexes
+            and block.text.strip()
+        ),
+        key=lambda index: (positions[index], all_blocks[index].page_number, index),
+    )
 
     included_indexes = set(evidence_indexes)
     remaining_context_characters = max_input_characters - evidence_characters
-    for index in sorted(selected_indexes - evidence_indexes):
+    for index in [*sorted(adjacent_indexes), *narrative_indexes]:
         block_characters = len(all_blocks[index].text)
         if block_characters <= remaining_context_characters:
             included_indexes.add(index)

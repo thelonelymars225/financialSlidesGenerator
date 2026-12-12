@@ -12,6 +12,7 @@ from jsonschema import Draft202012Validator
 
 from financial_slides_api.controllers.generation import generation_service_dependency
 from financial_slides_api.domain.analysis import ProviderAnalysis, ProviderTelemetry
+from financial_slides_api.domain.generation import InsufficientEvidenceError
 from financial_slides_api.domain.jobs import CreateJobCommand
 from financial_slides_api.infrastructure.deterministic_analysis import (
     DeterministicAnalysisProvider,
@@ -30,6 +31,7 @@ from financial_slides_api.services.generation import (
 )
 from financial_slides_api.services.jobs import ExtractionJobService
 from financial_slides_api.worker import ExtractionJobWorker
+from test_deck_quality import rich_analysis
 
 ROOT = Path(__file__).parents[3]
 SLIDE_SCHEMA = ROOT / "packages/contracts/schemas/slide-spec-v0.1.schema.json"
@@ -112,7 +114,15 @@ def generation_fixture(tmp_path, renderer):
         CreateJobCommand(
             owner_id="integration-owner",
             input_mode="text",
-            source_text="Q2 2026 revenue reached $12.4 million.",
+            source_text=(
+                "Q2 2026 revenue reached $12.4 million.\n"
+                "Operating margin was 18.5% in Q2 2026.\n"
+                "Gross margin was 41.0% in Q2 2026.\n"
+                "Free cash flow was $3.0 million in Q2 2026.\n"
+                "Capital expenditure was $2.3 million in Q2 2026.\n"
+                "Net debt fell to $7.1 million in Q2 2026.\n"
+                "Cash and equivalents were $5.6 million in Q2 2026."
+            ),
             file_name=None,
             file_data=None,
             declared_media_type=None,
@@ -391,7 +401,7 @@ def test_generation_rejects_an_unknown_density(tmp_path) -> None:
 
 @pytest.mark.parametrize("requested_count", [4, 8, 10])
 def test_density_changes_detail_without_changing_slide_count(requested_count: int) -> None:
-    analysis = json.loads(ANALYSIS_EXAMPLE.read_text(encoding="utf-8"))
+    analysis = rich_analysis()
 
     concise = build_slide_spec(
         analysis, "management-review", requested_count, density="concise"
@@ -417,14 +427,15 @@ def test_density_changes_detail_without_changing_slide_count(requested_count: in
         for slide in concise["slides"]
         for component in slide["components"]
     )
+    # Small decks give every theme its headline slide before any drill-down chart.
     assert any(
         component["type"] == "chart"
         for slide in balanced["slides"]
         for component in slide["components"]
-    ) == (requested_count >= 4)
+    ) == (requested_count >= 8)
 
 
-def test_sparse_analysis_is_filled_to_the_requested_count_with_grounded_content() -> None:
+def test_sparse_analysis_returns_not_enough_evidence_instead_of_copies() -> None:
     analysis = json.loads(ANALYSIS_EXAMPLE.read_text(encoding="utf-8"))
     analysis["metrics"] = analysis["metrics"][:1]
     analysis["findings"] = []
@@ -433,11 +444,13 @@ def test_sparse_analysis_is_filled_to_the_requested_count_with_grounded_content(
     analysis["slideIntents"][0]["metricIds"] = [analysis["metrics"][0]["id"]]
     analysis["slideIntents"][0]["findingIds"] = []
 
-    spec = build_slide_spec(analysis, "management-review", 10, density="detailed")
+    with pytest.raises(InsufficientEvidenceError) as failure:
+        build_slide_spec(analysis, "management-review", 10, density="detailed")
 
-    assert len(spec["slides"]) == 10
-    assert all(slide["components"] for slide in spec["slides"])
-    assert any("-copy-" in slide["id"] for slide in spec["slides"])
+    assert failure.value.code == "insufficient_evidence"
+    assert failure.value.supported_slide_count == 2
+    assert failure.value.requested_slide_count == 10
+    assert "10 were requested" in failure.value.message
 
 
 def test_density_caps_table_rows() -> None:

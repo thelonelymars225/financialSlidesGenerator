@@ -6,7 +6,7 @@ from enum import StrEnum
 from typing import Any
 
 from financial_slides_api.domain.analysis import AnalysisTelemetry
-from financial_slides_api.domain.presentation import PresentationDensity
+from financial_slides_api.domain.presentation import MIN_SLIDE_COUNT, PresentationDensity
 
 
 class GenerationStatus(StrEnum):
@@ -59,6 +59,34 @@ class GenerationNotReadyError(GenerationError):
 
 class GenerationConflictError(GenerationError):
     """The requested transition is not allowed."""
+
+
+class InsufficientEvidenceError(GenerationError):
+    """The analysis supports fewer distinct slides than were requested.
+
+    The compiler raises this instead of padding the deck with copied slides, so the
+    user gets an explicit reason and can add source material or ask for fewer slides.
+    """
+
+    code = "insufficient_evidence"
+
+    def __init__(self, supported_slide_count: int, requested_slide_count: int) -> None:
+        self.supported_slide_count = supported_slide_count
+        self.requested_slide_count = requested_slide_count
+        if supported_slide_count >= MIN_SLIDE_COUNT:
+            message = (
+                f"The source supports {supported_slide_count} distinct slides, but "
+                f"{requested_slide_count} were requested. Request {supported_slide_count} "
+                "slides or add more source material."
+            )
+        else:
+            message = (
+                f"The source supports only {supported_slide_count} distinct slides, but "
+                f"{requested_slide_count} were requested and decks need at least "
+                f"{MIN_SLIDE_COUNT}. Add more source material."
+            )
+        super().__init__(message)
+        self.message = message
 
 
 def transition(

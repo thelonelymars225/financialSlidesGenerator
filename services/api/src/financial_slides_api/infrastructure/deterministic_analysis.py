@@ -1,16 +1,44 @@
-"""Secretless deterministic provider for tests and local development."""
+"""Secretless deterministic provider for tests and local development.
+
+It builds a small analysis from labelled, dated figures in the source. A figure
+qualifies only when the text around it names what it measures and the source states
+its period; the provider never invents a label or a year, and it fails explicitly
+when no figure qualifies instead of padding the deck with context-free values.
+"""
 
 import json
 import re
 from calendar import monthrange
 from collections.abc import Sequence
+from dataclasses import dataclass
 from datetime import date
 
 from financial_slides_api.domain.analysis import (
+    AnalysisError,
+    AnalysisFailureCode,
     AnalysisRequest,
+    AnalysisSourceBlock,
     ProviderAnalysis,
     ProviderTelemetry,
     SourceNumber,
+)
+
+_QUARTER = re.compile(r"\bQ[1-4]\s+20\d{2}\b", flags=re.IGNORECASE)
+_YEAR = re.compile(r"\b(?:FY\s?)?20\d{2}\b", flags=re.IGNORECASE)
+_CLAUSE_BREAK = re.compile(r"[.;,!?]")
+_SEPARATORS = re.compile(r"[|:=()\[\]–—]+|\s-\s")
+_MAX_LABEL_WORDS = 6
+_MAX_HEADER_CHARACTERS = 80
+_LOWEST_PRIORITY = 5  # analysis-v0.2 caps slide-intent priority at 5
+# Words that link a label to its figure ("Revenue increased to $12.4m") rather than
+# describe what is measured.
+_CONNECTORS = frozenset(
+    """
+    a about amounted an and approximately are around at by came closed declined
+    decreased down ended fell for from grew in increased is nearly of on over
+    recorded remained reported reached reaching rose stood the to totaled totalled
+    totaling totalling under up was were with
+    """.split()
 )
 
 
@@ -19,24 +47,22 @@ def _identifier(value: str) -> str:
     return normalized if normalized[:1].isalpha() else f"id-{normalized or 'value'}"
 
 
-def _period(label: str | None) -> dict:
-    value = label or "2026"
-    quarter = re.fullmatch(r"Q([1-4])\s+(\d{4})", value, flags=re.IGNORECASE)
+def _period(label: str) -> dict:
+    quarter = re.fullmatch(r"Q([1-4])\s+(\d{4})", label, flags=re.IGNORECASE)
     if quarter:
         quarter_number, year = map(int, quarter.groups())
         start_month = (quarter_number - 1) * 3 + 1
         end_month = start_month + 2
         return {
             "type": "quarter",
-            "label": value,
+            "label": label,
             "startDate": date(year, start_month, 1).isoformat(),
             "endDate": date(year, end_month, monthrange(year, end_month)[1]).isoformat(),
         }
-    year_match = re.search(r"\b(20\d{2})\b", value)
-    year = int(year_match.group(1)) if year_match else 2026
+    year = int(re.search(r"20\d{2}", label).group(0))
     return {
         "type": "year",
-        "label": value,
+        "label": label,
         "startDate": date(year, 1, 1).isoformat(),
         "endDate": date(year, 12, 31).isoformat(),
     }
@@ -49,13 +75,95 @@ def _unit(number: SourceNumber) -> dict:
             "code": number.currency,
             "scaleFactor": number.scale_factor or 1,
         }
-    if number.unit == "%":
-        return {"kind": "percentage", "code": "%", "scaleFactor": 0.01}
-    return {"kind": "count", "code": "count", "scaleFactor": 1}
+    return {"kind": "percentage", "code": "%", "scaleFactor": 0.01}
+
+
+def _is_financial(number: SourceNumber) -> bool:
+    return bool(number.currency) or number.unit == "%"
+
+
+def _label(segment: str) -> str | None:
+    """Turn the words before a figure into a short label, or None if there are none."""
+
+    clause = _CLAUSE_BREAK.split(segment)[-1]
+    clause = _SEPARATORS.sub(" ", _YEAR.sub(" ", _QUARTER.sub(" ", clause)))
+    words = clause.split()
+    while words and words[-1].lower() in _CONNECTORS:
+        words.pop()
+    while words and words[0].lower() in _CONNECTORS:
+        words.pop(0)
+    words = words[-_MAX_LABEL_WORDS:]
+    if not any(len(word) > 1 and word.isalpha() for word in words):
+        return None
+    label = " ".join(words)
+    return label[:1].upper() + label[1:]
+
+
+def _unique_year(text: str) -> str | None:
+    years = {" ".join(match.split()).upper() for match in _YEAR.findall(text)}
+    return years.pop() if len(years) == 1 else None
+
+
+def _header(block: AnalysisSourceBlock) -> str | None:
+    text = " ".join(block.text.split())
+    if block.numbers or not text or len(text) > _MAX_HEADER_CHARACTERS:
+        return None
+    return _label(text)
+
+
+@dataclass(frozen=True)
+class _Fact:
+    block: AnalysisSourceBlock
+    number: SourceNumber
+    label: str
+    period: str
+
+
+def _block_facts(block: AnalysisSourceBlock, header: str | None) -> list[_Fact]:
+    pending = [number for number in block.numbers if _is_financial(number)]
+    facts: list[_Fact] = []
+    for line in block.text.splitlines() or [block.text]:
+        cursor = 0
+        lead: str | None = None
+        for number in list(pending):
+            position = line.find(number.displayed_value, cursor)
+            if position < 0:
+                continue
+            pending.remove(number)
+            segment = line[cursor:position]
+            cursor = position + len(number.displayed_value)
+            own_label = _label(segment)
+            lead = lead or own_label
+            label = own_label or lead or header
+            period = (
+                number.period
+                or _unique_year(segment)
+                or _unique_year(line)
+                or _unique_year(block.text)
+            )
+            if label and period:
+                facts.append(_Fact(block, number, label, period))
+    return facts
+
+
+def _spread_across_pages(facts: list[_Fact], limit: int) -> list[_Fact]:
+    """Take facts page by page in turn so one dense page cannot fill the deck."""
+
+    by_page: dict[int, list[_Fact]] = {}
+    for fact in facts:
+        by_page.setdefault(fact.block.page_number, []).append(fact)
+    queues = [by_page[page] for page in sorted(by_page)]
+    selected: list[_Fact] = []
+    while len(selected) < limit and any(queues):
+        for queue in queues:
+            if queue and len(selected) < limit:
+                selected.append(queue.pop(0))
+    order = {id(fact): index for index, fact in enumerate(facts)}
+    return sorted(selected, key=lambda fact: order[id(fact)])
 
 
 class DeterministicAnalysisProvider:
-    """Build one grounded KPI from the first extracted numeric value."""
+    """Build a grounded KPI for each labelled, dated figure the deck can show."""
 
     name = "deterministic"
     model = "fixture-v1"
@@ -66,59 +174,85 @@ class DeterministicAnalysisProvider:
         validation_feedback: Sequence[str],
     ) -> ProviderAnalysis:
         del validation_feedback
-        block = next((item for item in request.blocks if item.numbers), None)
-        if block is None:
-            raise ValueError("deterministic analysis requires one extracted numeric value")
-        number = block.numbers[0]
-        unit = _unit(number)
-        displayed_value = number.displayed_value
-        metric_id = _identifier(f"metric-{block.block_id}")
-        finding_id = _identifier(f"finding-{block.block_id}")
-        evidence = {
-            "documentId": request.document_id,
-            "pageNumber": block.page_number,
-            "blockId": block.block_id,
-        }
+        facts: list[_Fact] = []
+        seen: set[tuple[str, str, float]] = set()
+        headers: dict[int, str | None] = {}
+        for block in request.blocks:
+            for fact in _block_facts(block, headers.get(block.page_number)):
+                key = (fact.label.lower(), fact.period.upper(), fact.number.value)
+                if key not in seen:
+                    seen.add(key)
+                    facts.append(fact)
+            headers[block.page_number] = _header(block) or headers.get(block.page_number)
+        facts = _spread_across_pages(facts, request.requested_slide_count - 1)
+        if not facts:
+            raise AnalysisError(
+                AnalysisFailureCode.INSUFFICIENT_EVIDENCE,
+                "The source has no labelled, dated financial figures to build slides from.",
+            )
+
+        metrics, findings, intents = [], [], []
+        for index, fact in enumerate(facts, start=1):
+            unit = _unit(fact.number)
+            suffix = f"{fact.block.block_id}-{index}"
+            metric_id = _identifier(f"metric-{suffix}")
+            finding_id = _identifier(f"finding-{suffix}")
+            title = f"{fact.label}, {fact.period}"
+            evidence = [
+                {
+                    "documentId": request.document_id,
+                    "pageNumber": fact.block.page_number,
+                    "blockId": fact.block.block_id,
+                }
+            ]
+            metrics.append(
+                {
+                    "id": metric_id,
+                    "name": fact.label,
+                    "displayedValue": fact.number.displayed_value,
+                    "value": fact.number.value / unit["scaleFactor"],
+                    "normalizedValue": fact.number.value,
+                    "unit": unit,
+                    "period": _period(fact.period),
+                    "evidence": evidence,
+                    "confidence": 1,
+                }
+            )
+            findings.append(
+                {
+                    "id": finding_id,
+                    "kind": "fact",
+                    "title": title,
+                    "statement": (
+                        f"{fact.label} was {fact.number.displayed_value} in {fact.period}."
+                    ),
+                    "metricIds": [metric_id],
+                    "evidence": evidence,
+                    "confidence": 1,
+                }
+            )
+            intents.append(
+                {
+                    "id": _identifier(f"slide-{suffix}"),
+                    "purpose": "kpi",
+                    "title": title,
+                    "findingIds": [finding_id],
+                    "metricIds": [metric_id],
+                    "preferredVisual": "kpi",
+                    "priority": min(index, _LOWEST_PRIORITY),
+                }
+            )
+
+        named = list(dict.fromkeys(fact.label for fact in facts))
+        listed = ", ".join(named[:3]) + (" and more" if len(named) > 3 else "")
         output = {
             "schemaVersion": "0.2",
             "analysisId": _identifier(f"analysis-{request.document_id}"),
             "sourceDocumentIds": [request.document_id],
-            "executiveSummary": [f"Reported value: {displayed_value}."],
-            "metrics": [
-                {
-                    "id": metric_id,
-                    "name": "Reported value",
-                    "displayedValue": displayed_value,
-                    "value": number.value / unit["scaleFactor"],
-                    "normalizedValue": number.value,
-                    "unit": unit,
-                    "period": _period(number.period),
-                    "evidence": [evidence],
-                    "confidence": 1,
-                }
-            ],
-            "findings": [
-                {
-                    "id": finding_id,
-                    "kind": "fact",
-                    "title": "Reported financial value",
-                    "statement": f"The source reports {displayed_value}.",
-                    "metricIds": [metric_id],
-                    "evidence": [evidence],
-                    "confidence": 1,
-                }
-            ],
-            "slideIntents": [
-                {
-                    "id": _identifier(f"slide-{block.block_id}"),
-                    "purpose": "kpi",
-                    "title": "Reported financial value",
-                    "findingIds": [finding_id],
-                    "metricIds": [metric_id],
-                    "preferredVisual": "kpi",
-                    "priority": 1,
-                }
-            ],
+            "executiveSummary": [f"Reported figures include {listed}."],
+            "metrics": metrics,
+            "findings": findings,
+            "slideIntents": intents,
         }
         input_tokens = sum(len(item.text.split()) for item in request.blocks)
         output_tokens = max(1, len(json.dumps(output)) // 4)
