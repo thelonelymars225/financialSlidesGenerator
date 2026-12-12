@@ -28,6 +28,17 @@ function displayTitle(title, maxLength = 76) {
   return `${candidate.slice(0, boundary > maxLength * 0.6 ? boundary : undefined).trimEnd()}…`;
 }
 
+// Bold sans-serif headings average about half an em per character. A content-slide
+// title box holds one line, so a long title steps down in size instead of wrapping
+// onto the rule beneath it.
+const TITLE_CHARACTER_WIDTH_EM = 0.52;
+const MIN_TITLE_FONT_SIZE = 20;
+
+export function titleFontSize(title, widthInches, maxFontSize) {
+  const fitting = Math.floor((widthInches * 72) / (title.length * TITLE_CHARACTER_WIDTH_EM));
+  return Math.max(MIN_TITLE_FONT_SIZE, Math.min(maxFontSize, fitting));
+}
+
 function chartType(pptx, requestedType, warnings) {
   if (requestedType === "line") return pptx.ChartType.line;
   if (requestedType === "waterfall") {
@@ -246,15 +257,18 @@ export class PptxPresentationExporter {
       slide.background = { color: theme.colors.canvas };
       const title = displayTitle(spec.title);
       const isTitleSlide = spec.layoutId === "title";
+      const titleWidth = isTitleSlide ? 11.33 : 13.33 - theme.spacing.slideMarginX * 2;
       slide.addText(title, {
         x: isTitleSlide ? 1 : theme.spacing.slideMarginX,
         y: isTitleSlide ? 1.98 : theme.spacing.titleY,
-        w: isTitleSlide ? 11.33 : 13.33 - theme.spacing.slideMarginX * 2,
+        w: titleWidth,
         h: isTitleSlide ? 1.82 : theme.spacing.titleHeight,
         bold: true,
         color: theme.colors.ink,
         fontFace: theme.fonts.heading,
-        fontSize: isTitleSlide ? theme.typography.deckTitle.ppt : theme.typography.title.ppt,
+        fontSize: isTitleSlide
+          ? theme.typography.deckTitle.ppt
+          : titleFontSize(title, titleWidth, theme.typography.title.ppt),
         margin: 0,
         breakLine: false,
         valign: isTitleSlide ? "mid" : "top",
