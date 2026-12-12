@@ -1,7 +1,6 @@
 """Bounded, provider-independent financial-analysis orchestration."""
 
 import asyncio
-import math
 import os
 import re
 from collections.abc import Callable, Iterable, Sequence
@@ -24,6 +23,7 @@ from financial_slides_api.domain.analysis import (
     ProviderTelemetry,
     SourceNumber,
 )
+from financial_slides_api.domain.facts import cited_text, figure_errors
 from financial_slides_api.domain.presentation import (
     PresentationDensity,
     resolve_density_profile,
@@ -235,37 +235,16 @@ def density_analysis_errors(
     return tuple(errors)
 
 
-def _close(left: float, right: float) -> bool:
-    return math.isclose(left, right, rel_tol=1e-9, abs_tol=1e-9)
-
-
-def _metric_matches_source(metric: dict[str, Any], number: SourceNumber) -> bool:
-    unit = metric["unit"]
-    normalized_value = float(metric["normalizedValue"])
-    metric_value = float(metric["value"])
-    metadata_free = not number.currency and not number.unit and number.scale_factor is None
-    if metadata_free:
-        if not (_close(metric_value, number.value) or _close(normalized_value, number.value)):
-            return False
-    elif not _close(normalized_value, number.value):
-        return False
-    if number.currency and unit["code"] != number.currency:
-        return False
-    if number.unit and number.unit not in {unit["code"], unit["kind"]}:
-        return False
-    if number.period and metric["period"]["label"] != number.period:
-        return False
-    return _close(metric_value * float(unit["scaleFactor"]), normalized_value)
-
-
 def grounding_errors(
     analysis: dict[str, Any],
     request: AnalysisRequest,
 ) -> tuple[str, ...]:
-    """Validate cross-references, evidence locations, and direct numeric fidelity."""
+    """Validate cross-references and evidence, and check each direct figure against
+    the words of the blocks it cites."""
 
     errors: list[str] = []
     blocks = {(block.page_number, block.block_id): block for block in request.blocks}
+    block_texts = {key: block.text for key, block in blocks.items()}
     metric_ids = {metric["id"] for metric in analysis.get("metrics", ())}
     finding_ids = {finding["id"] for finding in analysis.get("findings", ())}
 
@@ -294,16 +273,9 @@ def grounding_errors(
             if missing:
                 errors.append(f"{owner} has missing calculation operands")
             continue
-        source_numbers = tuple(
-            number
-            for evidence in metric.get("evidence", ())
-            if evidence.get("documentId") == request.document_id
-            for block in (blocks.get((evidence.get("pageNumber"), evidence.get("blockId"))),)
-            if block
-            for number in block.numbers
-        )
-        if not any(_metric_matches_source(metric, number) for number in source_numbers):
-            errors.append(f"{owner} does not preserve a source numeric value, unit, and period")
+        cited = cited_text(metric.get("evidence", ()), block_texts)
+        if cited is not None:
+            errors.extend(figure_errors(metric, cited))
 
     for finding in analysis.get("findings", ()):
         owner = f"finding {finding.get('id', '<unknown>')}"

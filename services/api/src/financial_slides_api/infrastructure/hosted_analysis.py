@@ -17,7 +17,6 @@ from financial_slides_api.domain.analysis import (
     ProviderError,
     ProviderFailureCode,
     ProviderTelemetry,
-    SourceNumber,
 )
 from financial_slides_api.infrastructure.deterministic_analysis import (
     DeterministicAnalysisProvider,
@@ -26,6 +25,21 @@ from financial_slides_api.ports.analysis import AnalysisProvider
 
 load_dotenv()
 LOGGER = logging.getLogger(__name__)
+
+# Every direct figure is checked against the words of the block it cites, so these
+# rules say how to read a figure there; each block's numbers array is only a hint.
+FIGURE_READING_RULES = (
+    "Read each direct metric from the text of the block it cites. Copy displayedValue "
+    "exactly as the figure is written there. Set value to that written number, set "
+    "unit.scaleFactor to the scale the report states for it (1000 for thousands, "
+    "1000000 for millions, 1000000000 for billions, otherwise 1), and set "
+    "normalizedValue to value multiplied by unit.scaleFactor. Use the currency the "
+    "report states as the unit code. Take the period from the words that describe the "
+    "figure, not from the nearest date: in 'Revenue for FY 2025 was $1,240, up from "
+    "$1,105 in FY 2024', $1,240 is FY 2025 and $1,105 is FY 2024. Each block's numbers "
+    "array is an automatic first reading that can be wrong, above all about periods; "
+    "where the block text says otherwise, follow the text."
+)
 
 
 @dataclass(frozen=True)
@@ -162,6 +176,8 @@ class OpenAICompatibleAnalysisProvider:
                     "content": (
                         "Return source-grounded financial analysis as JSON matching the supplied "
                         "schema. Preserve values, units, periods, and evidence references. "
+                        + FIGURE_READING_RULES
+                        + " "
                         "Create exactly requestedSlideCount minus one slide intents because the "
                         "title slide is added separately. Give every slide intent a distinct "
                         "message backed by distinct evidence, and draw on narrative blocks "
@@ -364,34 +380,6 @@ class DeepSeekAnalysisProvider(OpenAICompatibleAnalysisProvider):
 
     name = "deepseek"
 
-    @staticmethod
-    def _display_key(value: object) -> str:
-        return "".join(str(value).split()).strip("$€£").lower()
-
-    @staticmethod
-    def _apply_source_number(metric: dict, number: SourceNumber) -> None:
-        metric["displayedValue"] = number.displayed_value.strip()
-        if number.currency:
-            scale = number.scale_factor or 1
-            metric["value"] = number.value / scale
-            metric["normalizedValue"] = number.value
-            metric["unit"] = {
-                "kind": "currency",
-                "code": number.currency,
-                "scaleFactor": scale,
-            }
-        elif number.unit == "%":
-            metric["value"] = number.value / 0.01
-            metric["normalizedValue"] = number.value
-            metric["unit"] = {"kind": "percentage", "code": "%", "scaleFactor": 0.01}
-        else:
-            unit = metric.get("unit") if isinstance(metric.get("unit"), dict) else {}
-            scale = unit.get("scaleFactor", 1)
-            if not isinstance(scale, (int, float)) or scale <= 0:
-                scale = 1
-            metric["value"] = number.value
-            metric["normalizedValue"] = number.value * scale
-
     def _normalize_output(
         self,
         output: dict,
@@ -425,8 +413,6 @@ class DeepSeekAnalysisProvider(OpenAICompatibleAnalysisProvider):
             return output
 
         blocks = {(block.page_number, block.block_id): block for block in request.blocks}
-        indexed_blocks = {block.block_id: (index, block) for index, block in enumerate(request.blocks)}
-
         for owner in (*output.get("metrics", ()), *output.get("findings", ())):
             if not isinstance(owner, dict):
                 continue
@@ -437,40 +423,6 @@ class DeepSeekAnalysisProvider(OpenAICompatibleAnalysisProvider):
                 quote = evidence.get("quote")
                 if block is None or not isinstance(quote, str) or " ".join(quote.split()) not in " ".join(block.text.split()):
                     evidence.pop("quote", None)
-
-        for metric in output.get("metrics", ()):
-            if not isinstance(metric, dict) or "calculation" in metric:
-                continue
-            key = self._display_key(metric.get("displayedValue", ""))
-            if not key:
-                continue
-            evidence_items = [
-                item for item in metric.get("evidence", ()) if isinstance(item, dict)
-            ]
-            referenced = [
-                indexed_blocks[item.get("blockId")]
-                for item in evidence_items
-                if item.get("blockId") in indexed_blocks
-            ]
-            candidates: list[tuple[int, object, SourceNumber]] = []
-            for source_index, source_block in referenced:
-                for index, block in enumerate(request.blocks):
-                    if block.page_number != source_block.page_number:
-                        continue
-                    for number in block.numbers:
-                        if self._display_key(number.displayed_value) == key:
-                            candidates.append((abs(index - source_index), block, number))
-            if not candidates:
-                continue
-            _, block, number = min(candidates, key=lambda item: item[0])
-            self._apply_source_number(metric, number)
-            metric["evidence"] = [
-                {
-                    "documentId": request.document_id,
-                    "pageNumber": block.page_number,
-                    "blockId": block.block_id,
-                }
-            ]
         return output
 
     def _transport_for_request(self) -> httpx2.AsyncBaseTransport | None:
@@ -494,12 +446,9 @@ class DeepSeekAnalysisProvider(OpenAICompatibleAnalysisProvider):
                     "content": (
                         "Return only valid JSON matching the provided JSON Schema. Every metric "
                         "and finding must use evidence from the supplied document blocks. Preserve "
-                        "source values, units, periods, page numbers, and block IDs exactly. The "
-                        "only permitted source for a metric is an entry in a block's numbers array; "
-                        "never turn other numbers visible in block text into metrics. For a direct "
-                        "metric, copy displayedValue exactly, set normalizedValue to the supplied "
-                        "number value, and ensure metric.value multiplied by unit.scaleFactor equals "
-                        "that normalizedValue. Use the supplied currency as the unit code. The "
+                        "source values, units, periods, page numbers, and block IDs exactly. "
+                        + FIGURE_READING_RULES
+                        + " The "
                         "period.type must be instant, month, quarter, year, or range; represent "
                         "half-year and six-month periods as range. The "
                         "evidence quote is optional; omit it unless it is copied verbatim from the "
