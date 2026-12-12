@@ -5,7 +5,6 @@ from urllib.parse import urlsplit
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
-from financial_slides_api.controllers.model_ping import model_ping_router
 from financial_slides_api.generation import router as generation_router
 from financial_slides_api.jobs import router as jobs_router
 from financial_slides_api.operations import health, live, ready
@@ -65,8 +64,6 @@ def create_app(environment: Mapping[str, str] = os.environ) -> FastAPI:
     application.include_router(jobs_router, prefix="/api")
     application.include_router(generation_router, prefix="/api")
     application.include_router(privacy_router, prefix="/api")
-    # TEMPORARY: the "Test DeepSeek" button. Remove with controllers/model_ping.py.
-    application.include_router(model_ping_router(environment), prefix="/api")
     return application
 
 
