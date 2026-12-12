@@ -1,4 +1,5 @@
 import asyncio
+from copy import deepcopy
 import json
 
 import httpx2
@@ -74,7 +75,8 @@ def test_deepseek_uses_safe_current_defaults_and_json_mode() -> None:
     assert sent["response_format"] == {"type": "json_object"}
     assert sent["thinking"] == {"type": "disabled"}
     assert "at most 3 executive-summary items" in sent["messages"][0]["content"]
-    assert "only permitted source for a metric" in sent["messages"][0]["content"]
+    assert "automatic first reading that can be wrong" in sent["messages"][0]["content"]
+    assert "$1,240 is FY 2025 and $1,105 is FY 2024" in sent["messages"][0]["content"]
     assert "max_tokens" in sent
     assert "max_completion_tokens" not in sent
     assert result.telemetry.provider == "deepseek"
@@ -127,7 +129,7 @@ def test_deepseek_drops_invalid_single_operand_calculation() -> None:
     assert "calculation" not in provider._normalize_output(output)["metrics"][0]
 
 
-def test_deepseek_canonicalizes_metric_to_exact_source_number() -> None:
+def test_deepseek_keeps_the_figure_the_model_read_and_drops_unverified_quotes() -> None:
     provider = analysis_provider_from_environment(
         {
             "MODEL_PROVIDER": "deepseek",
@@ -139,18 +141,16 @@ def test_deepseek_canonicalizes_metric_to_exact_source_number() -> None:
     output = valid_analysis()
     metric = output["metrics"][0]
     metric["displayedValue"] = "$12.4 million"
-    metric["value"] = 12_400_000
+    metric["value"] = 12.4
     metric["normalizedValue"] = 12_400_000
-    metric["unit"] = {"kind": "count", "code": "count", "scaleFactor": 1}
+    metric["unit"] = {"kind": "currency", "code": "USD", "scaleFactor": 1_000_000}
     metric["evidence"][0]["quote"] = "not an exact source quote"
+    expected = deepcopy(metric)
+    del expected["evidence"][0]["quote"]
 
     normalized = provider._normalize_output(output, request)
-    metric = normalized["metrics"][0]
 
-    assert metric["value"] == 12.4
-    assert metric["normalizedValue"] == 12_400_000
-    assert metric["unit"] == {"kind": "currency", "code": "USD", "scaleFactor": 1_000_000}
-    assert "quote" not in metric["evidence"][0]
+    assert normalized["metrics"][0] == expected
 
 
 def test_analysis_timeout_uses_environment_configuration() -> None:
