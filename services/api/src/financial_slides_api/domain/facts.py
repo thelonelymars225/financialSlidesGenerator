@@ -10,8 +10,11 @@ FY 2024" read $1,240 as FY 2024) and then reject a correct answer.
 import math
 import re
 from collections.abc import Iterable
+from copy import deepcopy
 from dataclasses import dataclass
 from typing import Any
+
+from financial_slides_api.domain.analysis import with_stated_scale
 
 _NUMBER = re.compile(r"\d[\d,]*(?:\.\d+)?")
 _YEAR = re.compile(r"(?<!\d)((?:19|20)\d{2})(?!\d)")
@@ -173,3 +176,103 @@ def cited_text(
         page="\n".join(text for (page, _), text in blocks.items() if page in pages),
         document="\n".join(blocks.values()),
     )
+
+
+_SCALE_NAMES = {1_000: "thousand", 1_000_000: "million", 1_000_000_000: "billion"}
+_PER_UNIT = re.compile(r"\bper\b", flags=re.IGNORECASE)
+
+
+def figure_key(metric: dict[str, Any]) -> tuple[Any, ...]:
+    """What makes two direct metrics the same figure.
+
+    The same amount, unit and period is one figure whatever the model called it
+    ("Net income" from a table, "Profit for the year" from the text). Percentages
+    and ratios repeat by chance far more often, so they also need the same name.
+    """
+
+    unit = metric["unit"]
+    key: tuple[Any, ...] = (
+        " ".join(str(metric["period"]["label"]).upper().split()),
+        unit.get("kind"),
+        unit.get("code"),
+        round(float(metric["normalizedValue"]), 6),
+    )
+    if unit.get("kind") in {"percentage", "ratio"}:
+        key += (" ".join(str(metric["name"]).lower().split()),)
+    return key
+
+
+def one_id_per_figure(analysis: dict[str, Any]) -> dict[str, Any]:
+    """Give every figure one metric id, and point findings and slides at it.
+
+    The first metric for a figure keeps its id and gains the others' citations;
+    the rest are dropped and every reference to them moves to the kept id. A
+    calculation that would then use one figure twice keeps its operands apart.
+    """
+
+    result = deepcopy(analysis)
+    metrics = result.get("metrics", [])
+    kept_ids: dict[tuple[Any, ...], str] = {}
+    same_as: dict[str, str] = {}
+    for metric in metrics:
+        if "calculation" in metric:
+            continue
+        key = figure_key(metric)
+        same_as[metric["id"]] = kept_ids.setdefault(key, metric["id"])
+
+    for metric in metrics:
+        operands = (metric.get("calculation") or {}).get("operandMetricIds", ())
+        if len({same_as.get(operand, operand) for operand in operands}) < len(operands):
+            for operand in operands:
+                same_as[operand] = operand
+
+    def moved(ids: list[str]) -> list[str]:
+        return list(dict.fromkeys(same_as.get(metric_id, metric_id) for metric_id in ids))
+
+    by_id = {metric["id"]: metric for metric in metrics}
+    for metric_id, kept_id in same_as.items():
+        if metric_id == kept_id:
+            continue
+        kept = by_id[kept_id]
+        for evidence in by_id[metric_id]["evidence"]:
+            if evidence not in kept["evidence"]:
+                kept["evidence"].append(evidence)
+
+    result["metrics"] = [
+        metric for metric in metrics if same_as.get(metric["id"], metric["id"]) == metric["id"]
+    ]
+    for metric in result["metrics"]:
+        if "calculation" in metric:
+            metric["calculation"]["operandMetricIds"] = moved(
+                metric["calculation"]["operandMetricIds"]
+            )
+    for owner in (*result.get("findings", ()), *result.get("slideIntents", ())):
+        owner["metricIds"] = moved(owner.get("metricIds", []))
+    return result
+
+
+def shown_value(metric: dict[str, Any], stated_scale: str | None = None) -> str:
+    """The one way a figure's amount is written on a slide.
+
+    An amount shows its scale: the scale it carries ("SAR 350,210" with a
+    scaleFactor of one million shows as "SAR 350,210 million"), or else the one
+    scale the report states for all its amounts. Amounts that already name a scale,
+    per-share and other per-unit amounts, percentages and ratios stay as written.
+    """
+
+    displayed = str(metric["displayedValue"]).strip()
+    unit = metric.get("unit") or {}
+    if unit.get("kind") not in {"currency", "count"} or _PER_UNIT.search(metric.get("name", "")):
+        return displayed
+    if any(_search(words, displayed) for words in _SCALE_WORDS.values()):
+        return displayed
+    scale = float(unit.get("scaleFactor") or 1)
+    carried = next(
+        (name for factor, name in _SCALE_NAMES.items() if math.isclose(factor, scale)),
+        None,
+    )
+    if carried:
+        return f"{displayed} {carried}"
+    if unit.get("kind") == "currency" and math.isclose(scale, 1):
+        return with_stated_scale(displayed, stated_scale)
+    return displayed

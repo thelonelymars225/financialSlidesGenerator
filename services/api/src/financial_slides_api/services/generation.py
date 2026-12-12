@@ -12,6 +12,7 @@ from typing import Any
 from uuid import uuid4
 
 from financial_slides_api.domain.analysis import AnalysisError, AnalysisFailureCode
+from financial_slides_api.domain.facts import one_id_per_figure
 from financial_slides_api.domain.generation import (
     GenerationConflictError,
     GenerationFailure,
@@ -190,21 +191,6 @@ def _chart_slide(
     }
 
 
-def _figure_key(metric: dict[str, Any]) -> tuple[str, str, float, str | None]:
-    """Identify a figure by what a reader sees, not by its id.
-
-    A model can list one figure twice (from a table and from the text that repeats it),
-    so two metric ids can still be the same figure on two slides.
-    """
-
-    return (
-        " ".join(metric["name"].lower().split()),
-        metric["period"]["label"],
-        round(float(metric["normalizedValue"]), 6),
-        metric["unit"].get("code"),
-    )
-
-
 def _latest_metric(metrics: list[dict[str, Any]]) -> dict[str, Any] | None:
     """Prefer a calculated metric, otherwise the most recent reported period."""
 
@@ -268,11 +254,12 @@ def build_slide_spec(
             }
         ],
     }
+    # One id per figure, so a figure the model listed twice is still shown once.
+    analysis = one_id_per_figure(analysis)
     metrics = {metric["id"]: metric for metric in analysis["metrics"]}
     findings = {finding["id"]: finding for finding in analysis["findings"]}
     candidates: list[tuple[int, dict[str, Any]]] = []
     rendered_metric_ids: set[str] = set()
-    shown_figures: set[tuple[str, str, float, str | None]] = set()
     covered_finding_ids: set[str] = set()
 
     for intent in analysis["slideIntents"]:
@@ -286,7 +273,7 @@ def build_slide_spec(
             [
                 candidate
                 for candidate in intent_metrics
-                if _figure_key(candidate) not in shown_figures
+                if candidate["id"] not in rendered_metric_ids
             ]
         )
         if metric:
@@ -296,7 +283,6 @@ def build_slide_spec(
             )
             compiled = [(_PRIMARY, primary)]
             rendered_metric_ids.add(metric["id"])
-            shown_figures.add(_figure_key(metric))
             covered_finding_ids.update(finding["id"] for finding in intent_findings)
             trend = _trend_metrics(intent_metrics)
             if (
@@ -345,9 +331,9 @@ def build_slide_spec(
         raise InsufficientEvidenceError(1, planning_target)
 
     for metric in metrics.values():
-        if metric["id"] in rendered_metric_ids or _figure_key(metric) in shown_figures:
+        if metric["id"] in rendered_metric_ids:
             continue
-        shown_figures.add(_figure_key(metric))
+        rendered_metric_ids.add(metric["id"])
         slide = _metric_slide(
             {"title": f"{metric['name']}, {metric['period']['label']}"},
             metric,

@@ -23,9 +23,13 @@ from financial_slides_api.domain.analysis import (
     ProviderTelemetry,
     SourceNumber,
     stated_scale,
-    with_stated_scale,
 )
-from financial_slides_api.domain.facts import cited_text, figure_errors
+from financial_slides_api.domain.facts import (
+    cited_text,
+    figure_errors,
+    one_id_per_figure,
+    shown_value,
+)
 from financial_slides_api.domain.presentation import (
     PresentationDensity,
     resolve_density_profile,
@@ -294,29 +298,25 @@ def grounding_errors(
     return tuple(errors)
 
 
-_PER_UNIT = re.compile(r"\bper\b", flags=re.IGNORECASE)
-
-
 def show_stated_scale(analysis: dict[str, Any], request: AnalysisRequest) -> dict[str, Any]:
-    """Add the source's stated scale to unscaled currency amounts, for display only.
+    """Write each amount the one way slides show it, for display only.
 
-    Reports often state "All amounts in millions" once and then write "SAR 350,210".
-    The value checks compare the number itself, so only displayedValue changes.
-    Per-share and other per-unit figures keep their own wording.
+    Reports often state "All amounts in millions" once and then write "SAR 350,210",
+    and a figure can carry its scale in unit.scaleFactor. Either way the slide reads
+    "SAR 350,210 million". The value checks compare the number itself, so only
+    displayedValue changes.
     """
 
     scale = stated_scale(block.text for block in request.blocks)
-    if not scale:
-        return analysis
     for metric in analysis.get("metrics", ()):
-        unit = metric.get("unit", {})
-        if (
-            unit.get("kind") == "currency"
-            and unit.get("scaleFactor") == 1
-            and not _PER_UNIT.search(metric.get("name", ""))
-        ):
-            metric["displayedValue"] = with_stated_scale(metric["displayedValue"], scale)
+        metric["displayedValue"] = shown_value(metric, scale)
     return analysis
+
+
+def finish_analysis(analysis: dict[str, Any], request: AnalysisRequest) -> dict[str, Any]:
+    """After the checks pass: one id per figure, and amounts written for slides."""
+
+    return one_id_per_figure(show_stated_scale(analysis, request))
 
 
 def _schema_errors(
@@ -455,7 +455,7 @@ class FinancialAnalysisService:
             validation_errors = schema_errors + evidence_errors + density_errors
             if not validation_errors:
                 return AnalysisResult(
-                    analysis=show_stated_scale(response.output, request),
+                    analysis=finish_analysis(response.output, request),
                     telemetry=AnalysisTelemetry(
                         provider=totals.provider,
                         model=totals.model,
@@ -511,7 +511,7 @@ class FinancialAnalysisService:
                         ),
                     )
                     return AnalysisResult(
-                        analysis=show_stated_scale(fallback.output, request),
+                        analysis=finish_analysis(fallback.output, request),
                         telemetry=AnalysisTelemetry(
                             provider=totals.provider,
                             model=totals.model,
