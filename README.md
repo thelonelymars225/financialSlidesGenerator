@@ -26,6 +26,9 @@ docs/                          BRD, architecture, and decision records
 
 See [docs/architecture.md](docs/architecture.md) for why these boundaries exist.
 Cloud hosting instructions live in [docs/deployment.md](docs/deployment.md).
+The near-free setup is Cloudflare Pages (free) for the web app and the Railway
+Free plan for the API; see
+[Near-free hosting](docs/deployment.md#near-free-hosting-december-2026).
 Reusable OCR and PowerPoint export interfaces are documented in
 [docs/modular-ocr-and-export.md](docs/modular-ocr-and-export.md).
 
