@@ -4,7 +4,6 @@ import asyncio
 import os
 from collections.abc import Callable
 from collections.abc import Mapping
-from copy import deepcopy
 from dataclasses import replace
 from datetime import UTC, datetime
 from functools import lru_cache
@@ -12,7 +11,7 @@ from threading import RLock
 from typing import Any
 from uuid import uuid4
 
-from financial_slides_api.domain.analysis import AnalysisError
+from financial_slides_api.domain.analysis import AnalysisError, AnalysisFailureCode
 from financial_slides_api.domain.generation import (
     GenerationConflictError,
     GenerationFailure,
@@ -20,6 +19,7 @@ from financial_slides_api.domain.generation import (
     GenerationNotFoundError,
     GenerationNotReadyError,
     GenerationStatus,
+    InsufficientEvidenceError,
     transition,
 )
 from financial_slides_api.domain.presentation import (
@@ -168,7 +168,7 @@ def _chart_slide(
     sources = _unique_sources(metrics)
     return {
         "layoutId": "chart",
-        "title": intent["title"],
+        "title": f"{intent['title']} — trend",
         "speakerNotes": _speaker_notes(sources, constraints.speaker_notes_depth),
         "components": [
             {
@@ -190,42 +190,41 @@ def _chart_slide(
     }
 
 
-def _copy_slide(slide: dict[str, Any], copy_number: int) -> dict[str, Any]:
-    copied = deepcopy(slide)
-    suffix = f"-copy-{copy_number}"
+def _latest_metric(metrics: list[dict[str, Any]]) -> dict[str, Any] | None:
+    """Prefer a calculated metric, otherwise the most recent reported period."""
 
-    def make_ids_unique(value: Any) -> None:
-        if isinstance(value, dict):
-            for key, item in value.items():
-                if key == "id" and isinstance(item, str):
-                    value[key] = f"{item[: 100 - len(suffix)]}{suffix}"
-                else:
-                    make_ids_unique(item)
-        elif isinstance(value, list):
-            for item in value:
-                make_ids_unique(item)
-
-    make_ids_unique(copied)
-    copied["title"] = f"{slide['title']} — detail {copy_number}"[:120]
-    return copied
+    calculated = next((metric for metric in metrics if "calculation" in metric), None)
+    if calculated or not metrics:
+        return calculated
+    return max(metrics, key=lambda metric: metric["period"].get("endDate", ""))
 
 
-def _fit_slide_count(
-    slides: list[dict[str, Any]],
+def _with_findings_in_notes(slide: dict[str, Any], statements: list[str]) -> dict[str, Any]:
+    if not statements:
+        return slide
+    findings = "\n".join(f"Finding: {statement}" for statement in statements)
+    notes = slide.get("speakerNotes")
+    return {**slide, "speakerNotes": f"{findings}\n{notes}" if notes else findings}
+
+
+# Candidate tiers: the primary slide of every planned intent is kept before any
+# drill-down (table, chart), and both before filler slides built from leftover facts.
+_PRIMARY, _DRILL_DOWN, _FILLER = 0, 1, 2
+
+
+def _select_slides(
+    candidates: list[tuple[int, dict[str, Any]]],
     slide_count: int,
 ) -> list[dict[str, Any]]:
-    fitted = slides[:slide_count]
-    content = fitted[1:]
-    copy_number = 1
-    while len(fitted) < slide_count:
-        if not content:
-            raise ValueError("analysis did not contain enough renderable content")
-        source = content[(copy_number - 1) % len(content)]
-        fitted.append(_copy_slide(source, copy_number))
-        copy_number += 1
-    for order, slide in enumerate(fitted, start=1):
-        slide["order"] = order
-    return fitted
+    """Keep the strongest distinct slides in narrative order, without padding."""
+
+    content_slots = slide_count - 1
+    ranked = sorted(range(len(candidates)), key=lambda index: (candidates[index][0], index))
+    kept = sorted(ranked[:content_slots])
+    supported = len(candidates) + 1
+    if supported < slide_count:
+        raise InsufficientEvidenceError(supported, slide_count)
+    return [candidates[index][1] for index in kept]
 
 
 def build_slide_spec(
@@ -239,41 +238,43 @@ def build_slide_spec(
     density_profile, constraints = resolve_density_profile(density)
     planning_target = resolve_slide_count(slide_count)
 
-    slides: list[dict[str, Any]] = [
-        {
-            "id": "slide-title",
-            "order": 1,
-            "layoutId": "title",
-            "title": DECK_TITLES[deck_type],
-            "components": [
-                {
-                    "id": "title-summary",
-                    "type": "text",
-                    "region": "body",
-                    "sources": [],
-                    "text": analysis["executiveSummary"][0],
-                    "variant": "callout",
-                }
-            ],
-        }
-    ]
+    title_slide: dict[str, Any] = {
+        "id": "slide-title",
+        "layoutId": "title",
+        "title": DECK_TITLES[deck_type],
+        "components": [
+            {
+                "id": "title-summary",
+                "type": "text",
+                "region": "body",
+                "sources": [],
+                "text": analysis["executiveSummary"][0],
+                "variant": "callout",
+            }
+        ],
+    }
     metrics = {metric["id"]: metric for metric in analysis["metrics"]}
     findings = {finding["id"]: finding for finding in analysis["findings"]}
+    candidates: list[tuple[int, dict[str, Any]]] = []
+    rendered_metric_ids: set[str] = set()
+    covered_finding_ids: set[str] = set()
 
     for intent in analysis["slideIntents"]:
         intent_metrics = [
             metrics[metric_id] for metric_id in intent["metricIds"] if metric_id in metrics
         ]
-        metric = next(
-            (item for item in intent_metrics if "calculation" in item),
-            intent_metrics[0] if intent_metrics else None,
-        )
-        finding = next(
-            (findings[finding_id] for finding_id in intent["findingIds"] if finding_id in findings),
-            None,
-        )
+        intent_findings = [
+            findings[finding_id] for finding_id in intent["findingIds"] if finding_id in findings
+        ]
+        metric = _latest_metric(intent_metrics)
         if metric:
-            compiled = [_metric_slide(intent, metric, constraints)]
+            primary = _with_findings_in_notes(
+                _metric_slide(intent, metric, constraints),
+                [finding["statement"] for finding in intent_findings],
+            )
+            compiled = [(_PRIMARY, primary)]
+            rendered_metric_ids.add(metric["id"])
+            covered_finding_ids.update(finding["id"] for finding in intent_findings)
             trend = _trend_metrics(intent_metrics)
             if (
                 density_profile is not PresentationDensity.CONCISE
@@ -282,20 +283,69 @@ def build_slide_spec(
             ):
                 compiled.extend(
                     (
-                        _table_slide(intent, trend, constraints),
-                        _chart_slide(intent, trend, constraints),
+                        (_DRILL_DOWN, _table_slide(intent, trend, constraints)),
+                        (_DRILL_DOWN, _chart_slide(intent, trend, constraints)),
                     )
                 )
-        elif finding:
+        elif intent_findings:
+            finding = intent_findings[0]
+            covered_finding_ids.add(finding["id"])
             sources = _sources(finding["evidence"])
             compiled = [
+                (
+                    _PRIMARY,
+                    {
+                        "layoutId": "insight",
+                        "title": intent["title"],
+                        "speakerNotes": _speaker_notes(sources, constraints.speaker_notes_depth),
+                        "components": [
+                            {
+                                "id": f"component-{finding['id']}",
+                                "type": "insight",
+                                "region": "body",
+                                "sources": sources,
+                                "findingId": finding["id"],
+                                "statement": finding["statement"],
+                                "emphasis": "neutral",
+                            }
+                        ],
+                    },
+                )
+            ]
+        else:
+            continue
+        for index, (tier, slide) in enumerate(compiled, start=1):
+            suffix = f"-{index}" if len(compiled) > 1 else ""
+            candidates.append((tier, {"id": f"slide-{intent['id']}{suffix}", **slide}))
+
+    if not candidates:
+        raise InsufficientEvidenceError(1, planning_target)
+
+    for metric in metrics.values():
+        if metric["id"] in rendered_metric_ids:
+            continue
+        slide = _metric_slide(
+            {"title": f"{metric['name']}, {metric['period']['label']}"},
+            metric,
+            constraints,
+        )
+        candidates.append((_FILLER, {"id": f"slide-metric-{metric['id']}", **slide}))
+
+    for finding in findings.values():
+        if finding["id"] in covered_finding_ids:
+            continue
+        sources = _sources(finding["evidence"])
+        candidates.append(
+            (
+                _FILLER,
                 {
+                    "id": f"slide-finding-{finding['id']}",
                     "layoutId": "insight",
-                    "title": intent["title"],
+                    "title": finding["title"],
                     "speakerNotes": _speaker_notes(sources, constraints.speaker_notes_depth),
                     "components": [
                         {
-                            "id": f"component-{finding['id']}",
+                            "id": f"component-finding-{finding['id']}",
                             "type": "insight",
                             "region": "body",
                             "sources": sources,
@@ -304,107 +354,37 @@ def build_slide_spec(
                             "emphasis": "neutral",
                         }
                     ],
-                }
-            ]
-        else:
-            continue
-        for index, slide in enumerate(compiled, start=1):
-            suffix = f"-{index}" if len(compiled) > 1 else ""
-            slides.append(
-                {
-                    "id": f"slide-{intent['id']}{suffix}",
-                    "order": len(slides) + 1,
-                    **slide,
-                }
+                },
             )
-
-    if len(slides) == 1:
-        raise ValueError("analysis did not contain a renderable slide intent")
-
-    rendered_metric_ids = {
-        component.get("metricId")
-        for slide in slides
-        for component in slide["components"]
-        if component.get("metricId")
-    }
-    for metric in metrics.values():
-        if len(slides) >= planning_target or metric["id"] in rendered_metric_ids:
-            continue
-        slide = _metric_slide(
-            {"title": f"{metric['name']} — detail"},
-            metric,
-            constraints,
-        )
-        slides.append(
-            {
-                "id": f"slide-metric-{metric['id']}",
-                "order": len(slides) + 1,
-                **slide,
-            }
         )
 
-    rendered_finding_ids = {
-        component.get("findingId")
-        for slide in slides
-        for component in slide["components"]
-        if component.get("findingId")
-    }
-    for finding in findings.values():
-        if len(slides) >= planning_target or finding["id"] in rendered_finding_ids:
-            continue
-        sources = _sources(finding["evidence"])
-        slides.append(
-            {
-                "id": f"slide-finding-{finding['id']}",
-                "order": len(slides) + 1,
-                "layoutId": "insight",
-                "title": finding["title"],
-                "speakerNotes": _speaker_notes(sources, constraints.speaker_notes_depth),
-                "components": [
-                    {
-                        "id": f"component-finding-{finding['id']}",
-                        "type": "insight",
-                        "region": "body",
-                        "sources": sources,
-                        "findingId": finding["id"],
-                        "statement": finding["statement"],
-                        "emphasis": "neutral",
-                    }
-                ],
-            }
+    # The first summary item is already on the title slide. Summary items carry no
+    # evidence of their own, so they are not given citations they do not have.
+    for index, summary in enumerate(analysis["executiveSummary"][1:], start=2):
+        candidates.append(
+            (
+                _FILLER,
+                {
+                    "id": f"slide-summary-{index}",
+                    "layoutId": "insight",
+                    "title": f"Key takeaway {index - 1}",
+                    "components": [
+                        {
+                            "id": f"component-summary-{index}",
+                            "type": "text",
+                            "region": "body",
+                            "sources": [],
+                            "text": summary,
+                            "variant": "callout",
+                        }
+                    ],
+                },
+            )
         )
 
-    summary_sources = _unique_sources(list(metrics.values()))[:20]
-    for index, summary in enumerate(analysis["executiveSummary"], start=1):
-        if len(slides) >= planning_target:
-            break
-        slides.append(
-            {
-                "id": f"slide-summary-{index}",
-                "order": len(slides) + 1,
-                "layoutId": "insight",
-                "title": "Executive summary",
-                "speakerNotes": _speaker_notes(
-                    summary_sources,
-                    constraints.speaker_notes_depth,
-                ),
-                "components": [
-                    {
-                        "id": f"component-summary-{index}",
-                        "type": "text",
-                        "region": "body",
-                        "sources": summary_sources,
-                        "text": summary,
-                        "variant": "callout",
-                    }
-                ],
-            }
-        )
-
-    slides = _fit_slide_count(
-        slides,
-        planning_target,
-    )
+    slides = [title_slide, *_select_slides(candidates, planning_target)]
+    for order, slide in enumerate(slides, start=1):
+        slide["order"] = order
     return {
         "schemaVersion": "0.1",
         "densityContractVersion": "0.2",
@@ -551,8 +531,15 @@ class SlideGenerationService:
                     failure=None,
                 )
             )
+        except InsufficientEvidenceError as error:
+            self._fail(job, error.code, error.message, False)
         except AnalysisError as error:
-            self._fail(job, f"analysis_{error.code.value}", error.message, error.retryable)
+            code = (
+                InsufficientEvidenceError.code
+                if error.code is AnalysisFailureCode.INSUFFICIENT_EVIDENCE
+                else f"analysis_{error.code.value}"
+            )
+            self._fail(job, code, error.message, error.retryable)
         except RendererError as error:
             self._fail(job, "rendering_failed", str(error), error.retryable)
         except (ValueError, KeyError, IndexError):

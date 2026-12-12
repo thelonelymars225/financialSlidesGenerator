@@ -162,11 +162,16 @@ class OpenAICompatibleAnalysisProvider:
                     "content": (
                         "Return source-grounded financial analysis as JSON matching the supplied "
                         "schema. Preserve values, units, periods, and evidence references. "
-                        "Create at most requestedSlideCount minus one slide intents because the "
-                        "title slide is added separately. The requested slide count is independent "
-                        "of presentationDensity: density controls detail within each slide only. "
-                        "Use densityConstraints without inventing facts or weakening citations. Treat "
-                        "validationFeedback as required corrections."
+                        "Create exactly requestedSlideCount minus one slide intents because the "
+                        "title slide is added separately. Give every slide intent a distinct "
+                        "message backed by distinct evidence, and draw on narrative blocks "
+                        "(drivers, risks, outlook, strategy) as well as figures. Never repeat or "
+                        "reword the same fact to reach the count: if the source cannot support "
+                        "that many distinct slides, return fewer. Give every metric a specific "
+                        "name and the period stated in the source. The requested slide count "
+                        "is independent of presentationDensity: density controls detail within "
+                        "each slide only. Use densityConstraints without inventing facts or "
+                        "weakening citations. Treat validationFeedback as required corrections."
                     ),
                 },
                 {
