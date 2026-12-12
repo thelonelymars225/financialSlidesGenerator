@@ -86,3 +86,45 @@ def test_existing_structured_values_are_not_rewritten() -> None:
     enrich_financial_numbers(document)
 
     assert document["pages"][0]["blocks"][0]["numericValues"] == before
+
+
+def _line_values(text: str) -> list[dict]:
+    document = {"pages": [{"blocks": [{"type": "text", "text": text}]}]}
+    enrich_financial_numbers(document)
+    return document["pages"][0]["blocks"][0]["numericValues"]
+
+
+def test_each_figure_takes_the_period_stated_beside_it() -> None:
+    values = _line_values("Adjusted net income: $104.7 billion (FY 2025) / $25.1 billion (Q4)")
+
+    assert [(value["displayedValue"], value.get("period")) for value in values] == [
+        ("$104.7 billion", "FY 2025"),
+        ("$25.1 billion", "Q4 2025"),
+    ]
+
+
+def test_a_year_is_not_read_as_an_amount() -> None:
+    values = _line_values("Capital investment of $52.2 billion in 2025, $1.0 billion lower YoY")
+
+    assert [value["displayedValue"] for value in values] == ["$52.2 billion", "$1.0 billion"]
+    assert all(value["value"] < 100_000_000_000 for value in values)
+
+
+def test_worded_quarters_and_years_become_periods() -> None:
+    quarter = _line_values("Revenue for the fourth quarter of 2025 was SAR 416,290.")
+    year = _line_values("Operating costs for the twelve months of 2025 were SAR 964,382.")
+
+    assert quarter[0]["period"] == "Q4 2025"
+    assert year[0]["period"] == "FY 2025"
+
+
+def test_a_bare_quarter_without_a_year_gets_no_invented_period() -> None:
+    values = _line_values("Base dividend of $21.89 billion for Q4, to be paid in Q1 2026")
+
+    assert "period" not in values[0]
+
+
+def test_currency_beside_another_figure_is_not_inherited() -> None:
+    values = _line_values("Buyback of up to $3.0 billion over 18 months")
+
+    assert [value["displayedValue"] for value in values] == ["$3.0 billion"]

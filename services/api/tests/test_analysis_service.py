@@ -157,7 +157,7 @@ def test_plain_table_numbers_are_available_for_grounded_analysis() -> None:
     assert any(number.displayed_value == "12.5%" and number.value == 0.125 for number in numbers)
 
 
-def test_analysis_request_keeps_numeric_evidence_and_adjacent_context_only() -> None:
+def test_analysis_request_prefers_adjacent_context_when_budget_is_tight() -> None:
     document = source_document()
     document["pages"][0]["blocks"] = [
         {"id": "heading", "type": "text", "order": 1, "text": "Overview"},
@@ -167,9 +167,28 @@ def test_analysis_request_keeps_numeric_evidence_and_adjacent_context_only() -> 
         {"id": "unrelated", "type": "text", "order": 5, "text": "General commentary"},
     ]
 
-    request = build_analysis_request(document)
+    request = build_analysis_request(document, max_input_characters=51)
 
     assert [block.block_id for block in request.blocks] == ["before", "metric", "after"]
+
+
+def test_analysis_request_includes_narrative_blocks_when_budget_allows() -> None:
+    document = source_document()
+    document["pages"][0]["blocks"] = [
+        {"id": "heading", "type": "text", "order": 1, "text": "Overview"},
+        {"id": "metric", "type": "text", "order": 2, "text": "Revenue was $12.4m"},
+        {"id": "unrelated", "type": "text", "order": 3, "text": "Driven by renewals"},
+        {"id": "outlook", "type": "text", "order": 4, "text": "Demand should soften"},
+    ]
+
+    request = build_analysis_request(document)
+
+    assert [block.block_id for block in request.blocks] == [
+        "heading",
+        "metric",
+        "unrelated",
+        "outlook",
+    ]
 
 
 def test_analysis_request_rejects_evidence_over_the_input_budget() -> None:
