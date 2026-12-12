@@ -21,6 +21,9 @@ from financial_slides_api.domain.analysis import (
     ProviderAnalysis,
     ProviderTelemetry,
     SourceNumber,
+    is_scale_statement,
+    stated_scale,
+    with_stated_scale,
 )
 
 _QUARTER = re.compile(r"\bQ[1-4]\s+20\d{2}\b", flags=re.IGNORECASE)
@@ -51,10 +54,6 @@ _COMPARISON = re.compile(
     flags=re.IGNORECASE,
 )
 _TARGET_AFTER = re.compile(r"^\W*by\s+20\d{2}\b", flags=re.IGNORECASE)
-_SCALE_STATEMENT = re.compile(
-    r"\bamounts?\s+(?:are\s+)?in\s+(thousands|millions|billions)\b", flags=re.IGNORECASE
-)
-_SCALES = {"thousands": "thousand", "millions": "million", "billions": "billion"}
 _CLAUSE_BREAK = re.compile(r"[.;,!?]")
 _SEPARATORS = re.compile(r"[|:=()\[\]–—•·*/]+|\s-\s")
 _MAX_LABEL_WORDS = 8
@@ -182,16 +181,9 @@ def _header(block: AnalysisSourceBlock) -> str | None:
     text = " ".join(block.text.split())
     if block.numbers or not text or len(text) > _MAX_HEADER_CHARACTERS:
         return None
-    if _SCALE_STATEMENT.search(text):
+    if is_scale_statement(text):
         return None
     return _label(text)
-
-
-def _document_scale(blocks: Sequence[AnalysisSourceBlock]) -> str | None:
-    """Return the scale the source states for its tables ("All amounts in millions")."""
-
-    stated = {match.lower() for block in blocks for match in _SCALE_STATEMENT.findall(block.text)}
-    return _SCALES[stated.pop()] if len(stated) == 1 else None
 
 
 @dataclass(frozen=True)
@@ -304,16 +296,14 @@ class DeterministicAnalysisProvider:
                 "The source has no labelled, dated financial figures to build slides from.",
             )
 
-        scale = _document_scale(request.blocks)
+        scale = stated_scale(block.text for block in request.blocks)
         metrics, findings, intents = [], [], []
         for index, fact in enumerate(facts, start=1):
             unit = _unit(fact.number)
             displayed = fact.number.displayed_value
             value = fact.number.value
-            if scale and fact.number.currency and not fact.number.scale_factor:
-                # The source states its unit once ("All amounts in millions"); show it
-                # with the figure so "SAR 416,290" is not read as 416 thousand.
-                displayed = f"{displayed} {scale}"
+            if fact.number.currency and not fact.number.scale_factor:
+                displayed = with_stated_scale(displayed, scale)
             suffix = f"{fact.block.block_id}-{index}"
             metric_id = _identifier(f"metric-{suffix}")
             finding_id = _identifier(f"finding-{suffix}")
