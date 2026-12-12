@@ -1,6 +1,5 @@
 import { useEffect } from "react";
 import { ExtractionWorkspace } from "./features/extraction/components/ExtractionWorkspace";
-import { ModelPingButton } from "./features/model-ping/ModelPingButton";
 import { useGeneratorStore } from "./store";
 
 export function App() {
@@ -38,8 +37,6 @@ export function App() {
         </header>
 
         <ExtractionWorkspace />
-        {/* TEMPORARY: remove with features/model-ping once the model check is done. */}
-        <ModelPingButton />
       </div>
     </main>
   );
