@@ -25,9 +25,39 @@ from financial_slides_api.domain.analysis import (
 
 _QUARTER = re.compile(r"\bQ[1-4]\s+20\d{2}\b", flags=re.IGNORECASE)
 _YEAR = re.compile(r"\b(?:FY\s?)?20\d{2}\b", flags=re.IGNORECASE)
+_BARE_YEAR = re.compile(r"\W*(?:19|20)\d{2}\W*")
+_ORDINAL_QUARTERS = {"first": 1, "1st": 1, "second": 2, "2nd": 2, "third": 3, "3rd": 3,
+                     "fourth": 4, "4th": 4}
+_WORDED_QUARTER = re.compile(
+    r"\b(first|second|third|fourth|1st|2nd|3rd|4th)\s+quarter(?:\s+(?:of|ended|ending|in))?"
+    r"\s+(20\d{2})\b",
+    flags=re.IGNORECASE,
+)
+_WORDED_YEAR = re.compile(
+    r"\b(?:twelve months|full[- ]year|fiscal year)(?:\s+(?:of|ended|ending|in))?\s+(20\d{2})\b",
+    flags=re.IGNORECASE,
+)
+_SHORT_QUARTER = re.compile(r"\bQ([1-4])\b(?:\s+(20\d{2})\b)?", flags=re.IGNORECASE)
+# A phrase that only says when a figure applies, cut from labels such as
+# "Operating costs for the twelve months of 2025".
+_PERIOD_PHRASE = re.compile(
+    r"\b(?:for|in|during|over|of)\s+the\s+(?:(?:first|second|third|fourth|1st|2nd|3rd|4th)"
+    r"\s+quarter|(?:three|six|nine|twelve)\s+months|full[- ]year|year|period)\b.*$",
+    flags=re.IGNORECASE,
+)
+# Figures that compare against another period or state a goal, not the reported value.
+_COMPARISON = re.compile(
+    r"\b(?:compared|consistent|versus|vs\.?|relative|end of|prior|previous|target)\b",
+    flags=re.IGNORECASE,
+)
+_TARGET_AFTER = re.compile(r"^\W*by\s+20\d{2}\b", flags=re.IGNORECASE)
+_SCALE_STATEMENT = re.compile(
+    r"\bamounts?\s+(?:are\s+)?in\s+(thousands|millions|billions)\b", flags=re.IGNORECASE
+)
+_SCALES = {"thousands": "thousand", "millions": "million", "billions": "billion"}
 _CLAUSE_BREAK = re.compile(r"[.;,!?]")
-_SEPARATORS = re.compile(r"[|:=()\[\]–—]+|\s-\s")
-_MAX_LABEL_WORDS = 6
+_SEPARATORS = re.compile(r"[|:=()\[\]–—•·*/]+|\s-\s")
+_MAX_LABEL_WORDS = 8
 _MAX_HEADER_CHARACTERS = 80
 _LOWEST_PRIORITY = 5  # analysis-v0.2 caps slide-intent priority at 5
 # Words that link a label to its figure ("Revenue increased to $12.4m") rather than
@@ -82,21 +112,65 @@ def _is_financial(number: SourceNumber) -> bool:
     return bool(number.currency) or number.unit == "%"
 
 
-def _label(segment: str) -> str | None:
-    """Turn the words before a figure into a short label, or None if there are none."""
-
-    clause = _CLAUSE_BREAK.split(segment)[-1]
+def _words(clause: str, keep_connectors: bool = False) -> list[str]:
+    clause = _PERIOD_PHRASE.sub(" ", clause)
     clause = _SEPARATORS.sub(" ", _YEAR.sub(" ", _QUARTER.sub(" ", clause)))
     words = clause.split()
+    if keep_connectors:
+        return words
     while words and words[-1].lower() in _CONNECTORS:
         words.pop()
     while words and words[0].lower() in _CONNECTORS:
         words.pop(0)
-    words = words[-_MAX_LABEL_WORDS:]
+    return words
+
+
+def _has_words(text: str, keep_connectors: bool = False) -> bool:
+    return any(len(word) > 1 and word.isalpha() for word in _words(text, keep_connectors))
+
+
+def _label(segment: str) -> str | None:
+    """Turn the words before a figure into a short label, or None if there are none.
+
+    The clause must open like a subject ("Operating costs ..."); a clause that starts
+    mid-sentence ("in line with guidance and") describes something else.
+    """
+
+    clause = _CLAUSE_BREAK.split(segment)[-1]
+    opening = _SEPARATORS.sub(" ", clause).split()
+    if not opening or not opening[0][:1].isupper():
+        return None
+    words = _words(clause)[-_MAX_LABEL_WORDS:]
     if not any(len(word) > 1 and word.isalpha() for word in words):
         return None
     label = " ".join(words)
     return label[:1].upper() + label[1:]
+
+
+def _quarter_free_years(text: str) -> set[str]:
+    without_quarters = _SHORT_QUARTER.sub(" ", _WORDED_QUARTER.sub(" ", text))
+    return {match for match in re.findall(r"\b20\d{2}\b", without_quarters)}
+
+
+def _stated_period(text: str, context: str) -> str | None:
+    """Read the period a phrase states, taking a bare quarter's year from its context."""
+
+    worded = _WORDED_QUARTER.search(text)
+    if worded:
+        return f"Q{_ORDINAL_QUARTERS[worded.group(1).lower()]} {worded.group(2)}"
+    worded_year = _WORDED_YEAR.search(text)
+    if worded_year:
+        return f"FY {worded_year.group(1)}"
+    explicit = _YEAR.search(text)
+    short = _SHORT_QUARTER.search(text)
+    if short and short.group(2):
+        return f"Q{short.group(1)} {short.group(2)}"
+    if short and not explicit:
+        years = _quarter_free_years(context)
+        return f"Q{short.group(1)} {years.pop()}" if len(years) == 1 else None
+    if explicit:
+        return " ".join(explicit.group(0).split()).upper()
+    return None
 
 
 def _unique_year(text: str) -> str | None:
@@ -108,7 +182,16 @@ def _header(block: AnalysisSourceBlock) -> str | None:
     text = " ".join(block.text.split())
     if block.numbers or not text or len(text) > _MAX_HEADER_CHARACTERS:
         return None
+    if _SCALE_STATEMENT.search(text):
+        return None
     return _label(text)
+
+
+def _document_scale(blocks: Sequence[AnalysisSourceBlock]) -> str | None:
+    """Return the scale the source states for its tables ("All amounts in millions")."""
+
+    stated = {match.lower() for block in blocks for match in _SCALE_STATEMENT.findall(block.text)}
+    return _SCALES[stated.pop()] if len(stated) == 1 else None
 
 
 @dataclass(frozen=True)
@@ -120,27 +203,55 @@ class _Fact:
 
 
 def _block_facts(block: AnalysisSourceBlock, header: str | None) -> list[_Fact]:
-    pending = [number for number in block.numbers if _is_financial(number)]
+    pending = [
+        number
+        for number in block.numbers
+        if _is_financial(number) and not _BARE_YEAR.fullmatch(number.displayed_value)
+    ]
     facts: list[_Fact] = []
     for line in block.text.splitlines() or [block.text]:
+        located = []
         cursor = 0
-        lead: str | None = None
         for number in list(pending):
             position = line.find(number.displayed_value, cursor)
             if position < 0:
                 continue
             pending.remove(number)
-            segment = line[cursor:position]
+            located.append((position, number))
             cursor = position + len(number.displayed_value)
+        cursor = 0
+        lead: str | None = None
+        skipping = False  # the figure before was left out, so its companions are too
+        for index, (position, number) in enumerate(located):
+            segment = line[cursor:position]
+            end = position + len(number.displayed_value)
+            following = line[end : located[index + 1][0] if index + 1 < len(located) else None]
+            cursor = end
+            clause = _CLAUSE_BREAK.split(segment)[-1]
             own_label = _label(segment)
+            if (
+                _COMPARISON.search(clause)
+                or _TARGET_AFTER.match(following)
+                or (own_label is None and (_has_words(clause, keep_connectors=True) or skipping))
+            ):
+                # A comparison, a target, or a figure inside a sentence that started
+                # elsewhere ("to SAR 11,654 for the third quarter") is not a headline.
+                skipping = True
+                continue
+            skipping = False
             lead = lead or own_label
-            label = own_label or lead or header
-            period = (
-                number.period
-                or _unique_year(segment)
-                or _unique_year(line)
-                or _unique_year(block.text)
-            )
+            # A section header labels only a figure that sits in a labelled row
+            # ("Q1 2026 | $2.2m"), not one that opens a wrapped line of prose.
+            label = own_label or lead or (header if segment.strip() else None)
+            stated = _stated_period(following, line) or _stated_period(segment, line)
+            if number.period:
+                # Validation holds metrics to the period extraction recorded; a figure
+                # whose wording names another period is left out rather than guessed.
+                period = number.period if stated in (None, number.period) else None
+            elif stated or _SHORT_QUARTER.search(following):
+                period = stated  # a bare "Q4" whose year the line doesn't give stays unset
+            else:
+                period = _unique_year(line) or _unique_year(block.text)
             if label and period:
                 facts.append(_Fact(block, number, label, period))
     return facts
@@ -175,11 +286,13 @@ class DeterministicAnalysisProvider:
     ) -> ProviderAnalysis:
         del validation_feedback
         facts: list[_Fact] = []
-        seen: set[tuple[str, str, float]] = set()
+        seen: set[tuple[str, str]] = set()
         headers: dict[int, str | None] = {}
         for block in request.blocks:
             for fact in _block_facts(block, headers.get(block.page_number)):
-                key = (fact.label.lower(), fact.period.upper(), fact.number.value)
+                # One slide per measure and period: the same figure is often stated
+                # twice (in two currencies, or in a table and in the narrative).
+                key = (fact.label.lower(), fact.period.upper())
                 if key not in seen:
                     seen.add(key)
                     facts.append(fact)
@@ -191,9 +304,16 @@ class DeterministicAnalysisProvider:
                 "The source has no labelled, dated financial figures to build slides from.",
             )
 
+        scale = _document_scale(request.blocks)
         metrics, findings, intents = [], [], []
         for index, fact in enumerate(facts, start=1):
             unit = _unit(fact.number)
+            displayed = fact.number.displayed_value
+            value = fact.number.value
+            if scale and fact.number.currency and not fact.number.scale_factor:
+                # The source states its unit once ("All amounts in millions"); show it
+                # with the figure so "SAR 416,290" is not read as 416 thousand.
+                displayed = f"{displayed} {scale}"
             suffix = f"{fact.block.block_id}-{index}"
             metric_id = _identifier(f"metric-{suffix}")
             finding_id = _identifier(f"finding-{suffix}")
@@ -209,9 +329,9 @@ class DeterministicAnalysisProvider:
                 {
                     "id": metric_id,
                     "name": fact.label,
-                    "displayedValue": fact.number.displayed_value,
-                    "value": fact.number.value / unit["scaleFactor"],
-                    "normalizedValue": fact.number.value,
+                    "displayedValue": displayed,
+                    "value": value / unit["scaleFactor"],
+                    "normalizedValue": value,
                     "unit": unit,
                     "period": _period(fact.period),
                     "evidence": evidence,
@@ -224,7 +344,7 @@ class DeterministicAnalysisProvider:
                     "kind": "fact",
                     "title": title,
                     "statement": (
-                        f"{fact.label} was {fact.number.displayed_value} in {fact.period}."
+                        f"{fact.label} was {displayed} in {fact.period}."
                     ),
                     "metricIds": [metric_id],
                     "evidence": evidence,

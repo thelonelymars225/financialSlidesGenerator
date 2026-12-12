@@ -506,3 +506,33 @@ def test_generation_job_fails_with_a_clear_not_enough_evidence_reason(tmp_path) 
     assert failed.failure.retryable is False
     assert "8" in failed.failure.message
     assert renderer.calls == 0
+
+
+def test_fallback_keeps_headline_figures_from_report_prose() -> None:
+    # Wording taken from a public results release: comparisons, wrapped lines, side
+    # figures and targets must not become slides of their own.
+    document = _document(
+        [
+            (
+                "p1-a",
+                "Revenue for the fourth quarter of 2025 was $111.0 million, compared to "
+                "$114.3 million for the fourth quarter of 2024.",
+            ),
+            ("p1-b", "to $11.7 million for the third quarter of 2025, mainly due to projects."),
+        ],
+        [
+            (
+                "p2-a",
+                "Capital investment was $52.2 million in 2025, in line with guidance and "
+                "$1.0 million lower.",
+            ),
+            ("p2-b", "Sales gas capacity will rise 80% by 2030."),
+        ],
+    )
+
+    analysis = _deterministic(document)
+
+    assert [
+        (metric["name"], metric["period"]["label"], metric["displayedValue"])
+        for metric in analysis["metrics"]
+    ] == [("Revenue", "Q4 2025", "$111.0 million"), ("Capital investment", "2025", "$52.2 million")]

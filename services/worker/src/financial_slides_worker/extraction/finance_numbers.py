@@ -36,19 +36,76 @@ _SCALE = re.compile(r"\b(billion|million|thousand|bn|mn|m|k)\b", flags=re.IGNORE
 _CURRENCY = re.compile(r"\b(USD|SAR|AED|QAR|KWD|BHD|OMR|EUR|GBP)\b", flags=re.IGNORECASE)
 
 
+_ORDINAL_QUARTERS = {"first": 1, "1st": 1, "second": 2, "2nd": 2, "third": 3, "3rd": 3,
+                     "fourth": 4, "4th": 4}
+_WORDED_QUARTER = re.compile(
+    r"\b(first|second|third|fourth|1st|2nd|3rd|4th)\s+quarter(?:\s+(?:of|ended|ending|in))?"
+    r"\s+(20\d{2})\b",
+    flags=re.IGNORECASE,
+)
+_WORDED_YEAR = re.compile(
+    r"\b(?:twelve months|full[- ]year)(?:\s+(?:of|ended|ending|in))?\s+(20\d{2})\b",
+    flags=re.IGNORECASE,
+)
+_BARE_QUARTER_AFTER = re.compile(
+    r"^\W{0,3}(?:(?:for|in)\s+)?Q([1-4])\b(?!\s*20\d{2})", flags=re.IGNORECASE
+)
+_SENTENCE_BREAK = re.compile(r"[.;](?:\s|$)")
+
+
+def _period_matches(text: str) -> list[tuple[int, int, str]]:
+    """Every period the text states, with its span, earliest first."""
+
+    found: list[tuple[int, int, str]] = []
+    for match in _WORDED_QUARTER.finditer(text):
+        quarter = _ORDINAL_QUARTERS[match.group(1).lower()]
+        found.append((match.start(), match.end(), f"Q{quarter} {match.group(2)}"))
+    for match in _WORDED_YEAR.finditer(text):
+        found.append((match.start(), match.end(), f"FY {match.group(1)}"))
+    for pattern in _PERIOD_PATTERNS:
+        for match in pattern.finditer(text):
+            if any(start <= match.start() and match.end() <= end for start, end, _ in found):
+                continue
+            found.append((match.start(), match.end(), re.sub(r"\s+", " ", match.group(0)).strip()))
+    return sorted(found)
+
+
 def _period(text: str) -> str | None:
-    for pattern in _PERIOD_PATTERNS:
-        match = pattern.search(text)
-        if match:
-            return re.sub(r"\s+", " ", match.group(0)).strip()
-    return None
+    found = _period_matches(text)
+    return found[0][2] if found else None
 
 
-def _period_spans(text: str) -> tuple[tuple[int, int], ...]:
-    spans: list[tuple[int, int]] = []
-    for pattern in _PERIOD_PATTERNS:
-        spans.extend(match.span() for match in pattern.finditer(text))
-    return tuple(spans)
+def _figure_period(
+    text: str, start: int, end: int, periods: list[tuple[int, int, str]], fallback: str | None
+) -> str | None:
+    """Pick the period stated nearest a figure within its sentence.
+
+    "$104.7 billion (FY 2025) / $25.1 billion (Q4)" gives FY 2025 and Q4 2025, not
+    FY 2025 twice; a bare "Q4" takes the year only when the text states one year.
+    """
+
+    bare = _BARE_QUARTER_AFTER.match(text[end:])
+    if bare:
+        quarters = {label for _, _, label in periods if label.upper().startswith("Q")}
+        years = {
+            label[-4:]
+            for _, _, label in periods
+            if not label.upper().startswith("Q")
+        }
+        return f"Q{bare.group(1)} {years.pop()}" if len(years) == 1 and not quarters else None
+    after = [
+        label
+        for period_start, _, label in periods
+        if period_start >= end and not _SENTENCE_BREAK.search(text[end:period_start])
+    ]
+    if after:
+        return after[0]
+    before = [
+        label
+        for _, period_end, label in periods
+        if period_end <= start and not _SENTENCE_BREAK.search(text[period_end:start])
+    ]
+    return before[-1] if before else fallback
 
 
 def _currency(text: str) -> str | None:
@@ -68,15 +125,22 @@ def _scale(text: str) -> int | None:
 
 
 def _numbers(text: str, context: str = "") -> list[dict[str, Any]]:
-    combined = f"{text} {context}".strip()
-    period = _period(combined)
+    periods = _period_matches(text)
+    distinct = {label for _, _, label in periods}
+    fallback = _period(context) if not periods else (distinct.pop() if len(distinct) == 1 else None)
+    # Currency and scale words that belong to another figure ("$104.7 billion") are not
+    # context for the figures beside it.
+    free_text = _NUMBER.sub(" ", text)
+    combined = f"{free_text} {context}".strip()
     context_currency = _currency(combined)
     context_scale = _scale(combined)
-    occupied_periods = _period_spans(text)
+    occupied_periods = [(start, end) for start, end, _ in periods]
     values: list[dict[str, Any]] = []
 
     for match in _NUMBER.finditer(text):
-        if any(start <= match.start() and match.end() <= end for start, end in occupied_periods):
+        number_start, number_end = match.span("number")
+        number_end -= len(match.group("number")) - len(match.group("number").rstrip(","))
+        if any(start <= number_start and number_end <= end for start, end in occupied_periods):
             continue
 
         suffix = (match.group("suffix") or "").lower()
@@ -110,6 +174,7 @@ def _numbers(text: str, context: str = "") -> list[dict[str, Any]]:
                 value["scaleFactor"] = scale
             if currency:
                 value["currency"] = currency
+        period = _figure_period(text, match.start(), match.end(), periods, fallback)
         if period:
             value["period"] = period
         values.append(value)
