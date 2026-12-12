@@ -143,6 +143,21 @@ def test_expired_source_is_removed_and_unfinished_job_is_cancelled(tmp_path) -> 
         store.get_source(job.id)
 
 
+# Eight distinct figures, so an 8-slide deck needs no repeated slides.
+PRIVACY_GENERATION_SOURCE = "\n".join(
+    [
+        "Revenue reached $12.4 million in Q2 2026.",
+        "Gross profit reached $5.1 million in Q2 2026.",
+        "Operating income reached $2.3 million in Q2 2026.",
+        "Net income reached $1.7 million in Q2 2026.",
+        "Operating cash flow reached $3.0 million in Q2 2026.",
+        "Capital expenditures reached $0.9 million in Q2 2026.",
+        "Free cash flow reached $2.1 million in Q2 2026.",
+        "Cash balance reached $8.6 million in Q2 2026.",
+    ]
+)
+
+
 def test_owner_can_delete_generated_output_and_expiry_preserves_job_metadata(
     tmp_path,
 ) -> None:
@@ -151,7 +166,7 @@ def test_owner_can_delete_generated_output_and_expiry_preserves_job_metadata(
     source_job = extraction.create(
         command(
             "owner-1",
-            "Revenue reached $12.4 million in Q2 2026.",
+            PRIVACY_GENERATION_SOURCE,
             "privacy-generation",
         )
     )

@@ -10,6 +10,7 @@ import {
   createPresentationExporter,
   exportPresentation,
   PresentationRenderer,
+  titleFontSize,
 } from "../src/index.js";
 import { visualFixture } from "../../presentation-harness/test/visual-fixture.mjs";
 
@@ -168,4 +169,17 @@ test("renders polished layouts as editable, cited decks across every density", a
     assert.match(notesXml, /complete source wording/);
     assert.match(notesXml, /p\.10/);
   }
+});
+
+test("long slide titles step down in size so they stay on one line", async () => {
+  assert.equal(titleFontSize("Net income, Q4 2025", 11.83, 35), 35);
+  assert.equal(titleFontSize("Revenue and other income related to sales, Q4 2025", 11.83, 35), 32);
+  assert.equal(titleFontSize("x".repeat(200), 11.83, 35), 20);
+
+  const deck = await exampleDeck();
+  deck.slides[1].title = "Revenue and other income related to sales, Q4 2025";
+  const artifact = await exportPresentation(deck);
+  const zip = await JSZip.loadAsync(artifact.data);
+  const slideXml = await zip.file("ppt/slides/slide2.xml").async("string");
+  assert.match(slideXml, /sz="3200"/);
 });
