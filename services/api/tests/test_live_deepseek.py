@@ -25,18 +25,32 @@ BASE_URL = os.environ.get("LIVE_API_BASE_URL", "").rstrip("/")
 OWNER = {"X-Owner-ID": "live-deepseek-check"}
 EXPECTED_PROVIDER = os.environ.get("LIVE_EXPECTED_PROVIDER", "deepseek")
 
+# Slide-job failure codes that mean the model was never reached or never answered.
+# Other failures, like analysis_ungrounded_output, come after the model answered.
+CONNECTION_FAILURES = {
+    "analysis_authentication_failed",
+    "analysis_payment_required",
+    "analysis_rate_limited",
+    "analysis_invalid_request",
+    "analysis_timeout",
+    "analysis_network_failure",
+    "analysis_provider_failure",
+}
+
 pytestmark = pytest.mark.skipif(not BASE_URL, reason="LIVE_API_BASE_URL is not set")
 
+# One figure and one period per line: this checks the connection, not how the app reads
+# comparisons like "up from $1,105 in FY 2024".
 REPORT = """Northwind Trading Company - FY 2025 results (fictional sample report)
 All amounts in millions of US dollars unless otherwise stated.
 
-Revenue for FY 2025 was $1,240, up from $1,105 in FY 2024, as volumes grew in all regions.
-Operating profit for FY 2025 was $310, up from $262 in FY 2024, as costs grew more slowly than sales.
-Net income for FY 2025 was $214, compared with $181 in FY 2024.
-Operating cash flow for FY 2025 was $356, and capital expenditure was $122.
-Free cash flow for FY 2025 was $234, which funded a dividend of $90.
-Net debt at the end of FY 2025 was $410, down from $520 a year earlier.
-Management expects capital expenditure of about $150 in FY 2026 to add two warehouses.
+FY 2025 revenue was $1,240 as volumes grew in all regions.
+FY 2025 operating profit was $310 as costs grew more slowly than sales.
+FY 2025 net income was $214.
+FY 2025 operating cash flow was $356.
+FY 2025 capital expenditure was $122.
+FY 2025 free cash flow was $234 and funded the dividend.
+Management expects higher capital expenditure in the next year to add two warehouses.
 """
 
 
@@ -98,7 +112,13 @@ def test_the_deployed_app_builds_slides_from_a_deepseek_answer() -> None:
             print(f"slide job: status={job['status']} failure={job['failure']}")
             print(f"analysis: {analysis}")
 
-            assert job["status"] == "succeeded", job["failure"]
+            failure = job["failure"] or {}
+            assert failure.get("code") not in CONNECTION_FAILURES, (
+                f"the app could not reach {EXPECTED_PROVIDER}: {failure}"
+            )
+            assert job["status"] == "succeeded", (
+                f"{EXPECTED_PROVIDER} answered, but the app rejected its answer: {failure}"
+            )
             assert analysis is not None
             assert analysis["mode"] == "hosted"
             assert analysis["provider"] == EXPECTED_PROVIDER
