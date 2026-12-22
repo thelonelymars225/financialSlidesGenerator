@@ -1,0 +1,158 @@
+{
+  "id": "aramco-fy2025-results",
+  "company": "Saudi Aramco",
+  "document": "Full-year 2025 results press release",
+  "sourceUrl": "https://www.aramco.com/-/media/publications/corporate-reports/reports-and-presentations/2025/fy/saudi-aramco-fy-2025-results-press-release-english.pdf",
+  "pages": [
+    [
+      {
+        "id": "units",
+        "text": "All amounts in millions unless otherwise stated"
+      }
+    ],
+    [
+      {
+        "id": "adjusted-net-income",
+        "text": "Adjusted net income: $104.7 billion (FY 2025) / $25.1 billion (Q4)"
+      },
+      {
+        "id": "free-cash-flow",
+        "text": "Free cash flow: $85.4 billion (FY 2025) / $27.5 billion (Q4)"
+      },
+      {
+        "id": "gearing",
+        "text": "Gearing ratio: 3.8% as at December 31, 2025 (end of 2024: 4.5%)"
+      },
+      {
+        "id": "capital-investment",
+        "text": "Capital investment of $52.2 billion in 2025, in line with guidance and $1.0 billion lower YoY"
+      },
+      {
+        "id": "distributions",
+        "text": "Total shareholder distributions of $85.5 billion in 2025"
+      }
+    ]
+  ],
+  "expectedReadings": [
+    {
+      "block": "adjusted-net-income",
+      "displayed": "$104.7 billion",
+      "period": "FY 2025",
+      "currency": "USD",
+      "scale": 1000000000
+    },
+    {
+      "block": "adjusted-net-income",
+      "displayed": "$25.1 billion",
+      "period": "Q4 2025",
+      "currency": "USD",
+      "scale": 1000000000
+    },
+    {
+      "block": "free-cash-flow",
+      "displayed": "$85.4 billion",
+      "period": "FY 2025",
+      "currency": "USD",
+      "scale": 1000000000
+    },
+    {
+      "block": "free-cash-flow",
+      "displayed": "$27.5 billion",
+      "period": "Q4 2025",
+      "currency": "USD",
+      "scale": 1000000000
+    },
+    {
+      "block": "capital-investment",
+      "displayed": "$52.2 billion",
+      "period": "2025",
+      "currency": "USD",
+      "scale": 1000000000
+    },
+    {
+      "block": "distributions",
+      "displayed": "$85.5 billion",
+      "period": "2025",
+      "currency": "USD",
+      "scale": 1000000000
+    }
+  ],
+  "modelAnswer": [
+    {
+      "id": "adjusted-net-income-fy",
+      "name": "Adjusted net income",
+      "block": "adjusted-net-income",
+      "displayed": "$104.7 billion",
+      "value": 104.7,
+      "unit": {
+        "kind": "currency",
+        "code": "USD",
+        "scaleFactor": 1000000000
+      },
+      "period": "FY 2025"
+    },
+    {
+      "id": "free-cash-flow-q4",
+      "name": "Free cash flow",
+      "block": "free-cash-flow",
+      "displayed": "$27.5 billion",
+      "value": 27.5,
+      "unit": {
+        "kind": "currency",
+        "code": "USD",
+        "scaleFactor": 1000000000
+      },
+      "period": "Q4 2025"
+    },
+    {
+      "id": "gearing",
+      "name": "Gearing ratio",
+      "block": "gearing",
+      "displayed": "3.8%",
+      "value": 3.8,
+      "unit": {
+        "kind": "percentage",
+        "code": "%",
+        "scaleFactor": 0.01
+      },
+      "period": "December 31, 2025"
+    }
+  ],
+  "wrongAnswers": [
+    {
+      "why": "FY 2025 free cash flow labelled as another year",
+      "metric": "free-cash-flow-q4",
+      "change": {
+        "displayed": "$85.4 billion",
+        "value": 85.4,
+        "period": "FY 2023"
+      },
+      "error": "period 'FY 2023' is not stated"
+    },
+    {
+      "why": "the billion folded into the value",
+      "metric": "adjusted-net-income-fy",
+      "change": {
+        "value": 104700000000,
+        "unit": {
+          "kind": "currency",
+          "code": "USD",
+          "scaleFactor": 1
+        }
+      },
+      "error": "value must be the number as written (104.7)"
+    },
+    {
+      "why": "a figure the report does not state",
+      "metric": "adjusted-net-income-fy",
+      "change": {
+        "displayed": "$106.2 billion",
+        "value": 106.2
+      },
+      "error": "figure 106.2 is not written in its cited block"
+    }
+  ],
+  "fallbackDeck": {
+    "slides": 6
+  }
+}

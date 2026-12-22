@@ -21,9 +21,10 @@ _YEAR = re.compile(r"(?<!\d)((?:19|20)\d{2})(?!\d)")
 _QUARTER = re.compile(r"\bQ\s*([1-4])\b|\b([1-4])\s*Q\b", flags=re.IGNORECASE)
 _HALF = re.compile(r"\bH\s*([12])\b|\b([12])\s*H\b", flags=re.IGNORECASE)
 _ORDINALS = {1: "first|1st", 2: "second|2nd", 3: "third|3rd", 4: "fourth|4th"}
+_QUARTER_END_MONTHS = {1: "mar", 2: "jun", 3: "sep", 4: "dec"}
 _CURRENCY_WORDS = {
     "USD": r"\$|\bUSD\b|\bUS\s?dollars?\b|\bdollars?\b",
-    "SAR": r"\bSAR\b|\bSR\b|\briyals?\b|\bryals?\b",
+    "SAR": r"\bSAR\b|\bSR\b|\briyals?\b|\bryals?\b|\u20c1",
     "EUR": r"€|\bEUR\b|\beuros?\b",
     "GBP": r"£|\bGBP\b|\bpounds?\b",
     "AED": r"\bAED\b|\bdirhams?\b",
@@ -66,13 +67,18 @@ def period_stated(label: str, text: str) -> bool:
         return " ".join(label.lower().split()) in " ".join(text.lower().split())
     for year in years:
         short = year[2:]
-        if not _search(rf"(?<!\d){year}(?!\d)|\bFY\s?['’]?{short}\b", text):
+        if not _search(
+            rf"(?<!\d){year}(?!\d)|\bFY\s*['’]?{short}\b"
+            rf"|\b(?:[1-4]Q|Q[1-4])[\s-]*(?:FY)?\s*['’]?{short}\b",
+            text,
+        ):
             return False
     quarter = _QUARTER.search(label)
     if quarter:
         number = int(quarter.group(1) or quarter.group(2))
         if not _search(
-            rf"\bQ\s*{number}\b|\b{number}\s*Q\b|\b(?:{_ORDINALS[number]})\s+quarter\b",
+            rf"\bQ\s*{number}\b|\b{number}\s*Q\b|\b(?:{_ORDINALS[number]})\s+quarter\b"
+            rf"|\bthree\s+months\s+ended\s+(?:\d{{1,2}}\s+)?(?:{_QUARTER_END_MONTHS[number]})",
             text,
         ):
             return False
