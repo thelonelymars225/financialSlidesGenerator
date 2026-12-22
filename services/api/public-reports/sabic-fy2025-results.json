@@ -1,0 +1,141 @@
+{
+  "id": "sabic-fy2025-results",
+  "company": "SABIC",
+  "document": "Full-year 2025 results announcement (Saudi Exchange filing)",
+  "sourceUrl": "https://www.saudiexchange.sa/Resources/fsPdf/23754_381_2026-03-03_20-58-00_en.pdf",
+  "pages": [
+    [
+      {
+        "id": "units",
+        "text": "All amounts in SAR billion unless otherwise stated, USD/SAR conversion used is 3.75."
+      },
+      {
+        "id": "results",
+        "table": [
+          [
+            "",
+            "Three Months Ended Dec 31, 2025",
+            "Three Months Ended Sep 30, 2025",
+            "Three Months Ended Dec 31, 2024",
+            "Twelve Months Ended Dec 31, 2025",
+            "Twelve Months Ended Dec 31, 2024"
+          ],
+          [
+            "Revenue",
+            "27.95",
+            "29.08",
+            "29.65",
+            "116.53",
+            "117.74"
+          ],
+          [
+            "Income from operations (EBIT)",
+            "-0.88",
+            "2.28",
+            "1.29",
+            "4.37",
+            "9.43"
+          ],
+          [
+            "Net (loss) income",
+            "-20.94",
+            "0.44",
+            "-1.89",
+            "-25.78",
+            "1.54"
+          ]
+        ]
+      }
+    ]
+  ],
+  "expectedReadings": [
+    {
+      "block": "results",
+      "displayed": "27.95",
+      "period": "Q4 2025"
+    },
+    {
+      "block": "results",
+      "displayed": "29.08",
+      "period": "Q3 2025"
+    },
+    {
+      "block": "results",
+      "displayed": "29.65",
+      "period": "Q4 2024"
+    },
+    {
+      "block": "results",
+      "displayed": "116.53",
+      "period": "FY 2025"
+    },
+    {
+      "block": "results",
+      "displayed": "117.74",
+      "period": "FY 2024"
+    }
+  ],
+  "modelAnswer": [
+    {
+      "id": "revenue-fy",
+      "name": "Revenue",
+      "block": "results",
+      "displayed": "116.53",
+      "value": 116.53,
+      "unit": {
+        "kind": "currency",
+        "code": "SAR",
+        "scaleFactor": 1000000000
+      },
+      "period": "FY 2025"
+    },
+    {
+      "id": "revenue-q4",
+      "name": "Revenue",
+      "block": "results",
+      "displayed": "27.95",
+      "value": 27.95,
+      "unit": {
+        "kind": "currency",
+        "code": "SAR",
+        "scaleFactor": 1000000000
+      },
+      "period": "Q4 2025"
+    }
+  ],
+  "wrongAnswers": [
+    {
+      "why": "a period the table never states",
+      "metric": "revenue-fy",
+      "change": {
+        "period": "FY 2023"
+      },
+      "error": "period 'FY 2023' is not stated"
+    },
+    {
+      "why": "millions where the report states billions",
+      "metric": "revenue-fy",
+      "change": {
+        "unit": {
+          "kind": "currency",
+          "code": "SAR",
+          "scaleFactor": 1000000
+        }
+      },
+      "error": "scale 1e+06 is not stated"
+    },
+    {
+      "why": "a currency the report never states",
+      "metric": "revenue-fy",
+      "change": {
+        "unit": {
+          "kind": "currency",
+          "code": "EUR",
+          "scaleFactor": 1000000000
+        }
+      },
+      "error": "currency EUR is not stated"
+    }
+  ],
+  "fallbackDeck": null
+}

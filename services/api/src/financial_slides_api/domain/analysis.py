@@ -12,10 +12,21 @@ from financial_slides_api.domain.presentation import (
 )
 
 
+# "All amounts in millions", "All amounts in SAR billion", "amounts are stated in USD
+# thousands"
 _SCALE_STATEMENT = re.compile(
-    r"\bamounts?\s+(?:are\s+)?in\s+(thousands|millions|billions)\b", flags=re.IGNORECASE
+    r"\bamounts?\s+(?:are\s+)?(?:stated\s+|presented\s+|expressed\s+)?in\s+"
+    r"(?:[A-Z]{3}\s+|US\$\s*)?(thousands?|millions?|billions?)\b",
+    flags=re.IGNORECASE,
 )
-_SCALES = {"thousands": "thousand", "millions": "million", "billions": "billion"}
+_SCALES = {
+    "thousands": "thousand",
+    "thousand": "thousand",
+    "millions": "million",
+    "million": "million",
+    "billions": "billion",
+    "billion": "billion",
+}
 _SCALE_WORD = re.compile(
     r"\b(?:thousands?|millions?|billions?|trillions?|bn|mn|mm|m|k)\b", flags=re.IGNORECASE
 )

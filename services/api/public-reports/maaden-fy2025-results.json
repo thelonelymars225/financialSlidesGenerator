@@ -1,0 +1,151 @@
+{
+  "id": "maaden-fy2025-results",
+  "company": "Ma'aden",
+  "document": "Full-year 2025 results (Saudi Exchange filing)",
+  "sourceUrl": "https://www.saudiexchange.sa/Resources/fsPdf/31073_370_2026-03-05_15-41-48_en.pdf",
+  "pages": [
+    [
+      {
+        "id": "headline",
+        "text": "FY2025 EBITDA of ⃁16.2B, up 30% YoY, with a net profit of ⃁7.3B."
+      }
+    ],
+    [
+      {
+        "id": "summary",
+        "table": [
+          [
+            "⃁ (million)",
+            "Q4-FY25",
+            "Q4-FY24",
+            "Variance",
+            "FY25",
+            "FY24",
+            "Variance"
+          ],
+          [
+            "Revenue",
+            "10,640",
+            "9,969",
+            "+7%",
+            "38,578",
+            "32,546",
+            "+19%"
+          ],
+          [
+            "EBITDA",
+            "4,629",
+            "3,547",
+            "+30%",
+            "16,159",
+            "12,390",
+            "+30%"
+          ],
+          [
+            "Net profit/ (loss)",
+            "1,671",
+            "(106)",
+            "n.m.",
+            "7,348",
+            "2,872",
+            "+156%"
+          ]
+        ]
+      }
+    ]
+  ],
+  "expectedReadings": [
+    {
+      "block": "headline",
+      "displayed": "⃁16.2B",
+      "period": "FY2025",
+      "currency": "SAR",
+      "scale": 1000000000
+    },
+    {
+      "block": "headline",
+      "displayed": "⃁7.3B",
+      "period": "FY2025",
+      "currency": "SAR",
+      "scale": 1000000000
+    },
+    {
+      "block": "summary",
+      "displayed": "10,640",
+      "period": "Q4 2025",
+      "currency": "SAR",
+      "scale": 1000000
+    },
+    {
+      "block": "summary",
+      "displayed": "9,969",
+      "period": "Q4 2024",
+      "currency": "SAR",
+      "scale": 1000000
+    },
+    {
+      "block": "summary",
+      "displayed": "38,578",
+      "period": "FY 2025",
+      "currency": "SAR",
+      "scale": 1000000
+    },
+    {
+      "block": "summary",
+      "displayed": "32,546",
+      "period": "FY 2024",
+      "currency": "SAR",
+      "scale": 1000000
+    }
+  ],
+  "modelAnswer": [
+    {
+      "id": "ebitda-fy",
+      "name": "EBITDA",
+      "block": "headline",
+      "displayed": "⃁16.2B",
+      "value": 16.2,
+      "unit": {
+        "kind": "currency",
+        "code": "SAR",
+        "scaleFactor": 1000000000
+      },
+      "period": "FY 2025"
+    },
+    {
+      "id": "revenue-q4",
+      "name": "Revenue",
+      "block": "summary",
+      "displayed": "10,640",
+      "value": 10640,
+      "unit": {
+        "kind": "currency",
+        "code": "SAR",
+        "scaleFactor": 1000000
+      },
+      "period": "Q4 2025"
+    }
+  ],
+  "wrongAnswers": [
+    {
+      "why": "the net profit labelled as EBITDA's amount",
+      "metric": "ebitda-fy",
+      "change": {
+        "displayed": "⃁16.4B",
+        "value": 16.4
+      },
+      "error": "figure 16.4 is not written in its cited block"
+    },
+    {
+      "why": "a year the report never states",
+      "metric": "revenue-q4",
+      "change": {
+        "period": "Q4 2023"
+      },
+      "error": "period 'Q4 2023' is not stated"
+    }
+  ],
+  "fallbackDeck": {
+    "slides": 4
+  }
+}

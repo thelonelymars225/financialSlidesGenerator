@@ -6,22 +6,24 @@ import re
 from typing import Any
 
 CURRENCY_CODES = {"USD", "SAR", "AED", "QAR", "KWD", "BHD", "OMR", "EUR", "GBP"}
-CURRENCY_SYMBOLS = {"$": "USD", "€": "EUR", "£": "GBP"}
+# U+20C1 is the Saudi riyal sign that newer reports print beside amounts.
+CURRENCY_SYMBOLS = {"$": "USD", "€": "EUR", "£": "GBP", "\u20c1": "SAR"}
 SCALE_FACTORS = {
     "k": 1_000,
     "thousand": 1_000,
     "m": 1_000_000,
     "mn": 1_000_000,
     "million": 1_000_000,
+    "b": 1_000_000_000,
     "bn": 1_000_000_000,
     "billion": 1_000_000_000,
 }
 
 _NUMBER = re.compile(
     r"(?<!\w)(?P<open>\()?\s*"
-    r"(?P<currency>\$|€|£|USD|SAR|AED|QAR|KWD|BHD|OMR|EUR|GBP)?\s*"
+    r"(?P<currency>\$|€|£|\u20c1|USD|SAR|AED|QAR|KWD|BHD|OMR|EUR|GBP)?\s*"
     r"(?P<number>\d[\d,]*(?:\.\d+)?)\s*"
-    r"(?P<suffix>%|bn|mn|m|k|billion|million|thousand)?\s*"
+    r"(?P<suffix>%|bn|mn|m|k|b|billion|million|thousand)?\s*"
     r"(?P<close>\))?(?!\w)",
     flags=re.IGNORECASE,
 )
@@ -51,17 +53,54 @@ _BARE_QUARTER_AFTER = re.compile(
     r"^\W{0,3}(?:(?:for|in)\s+)?Q([1-4])\b(?!\s*20\d{2})", flags=re.IGNORECASE
 )
 _SENTENCE_BREAK = re.compile(r"[.;](?:\s|$)")
+_MONTHS = {
+    "jan": 1, "feb": 2, "mar": 3, "apr": 4, "may": 5, "jun": 6,
+    "jul": 7, "aug": 8, "sep": 9, "oct": 10, "nov": 11, "dec": 12,
+}
+# "Three Months Ended Dec 31, 2025", "twelve months ended 31 December 2025"
+_MONTHS_ENDED = re.compile(
+    r"\b(three|six|nine|twelve)\s+months\s+ended\s+(?:\d{1,2}\s+)?"
+    r"(jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*\.?(?:\s+\d{1,2})?,?\s+(20\d{2})\b",
+    flags=re.IGNORECASE,
+)
+# Two-digit fiscal years: "FY 25", "FY25", "4Q 25", "Q4-FY25"
+_SHORT_YEAR_QUARTER = re.compile(
+    r"\b(?:([1-4])Q|Q([1-4]))[\s-]*(?:FY)?\s*['’]?(\d{2})\b", flags=re.IGNORECASE
+)
+_SHORT_FISCAL_YEAR = re.compile(r"\bFY\s*['’]?(\d{2})\b", flags=re.IGNORECASE)
+
+
+def _months_ended_label(span: str, month: int, year: str) -> str:
+    if span == "three":
+        return f"Q{(month + 2) // 3} {year}"
+    if span == "six":
+        return f"H{1 if month <= 6 else 2} {year}"
+    if span == "nine":
+        return f"9M {year}"
+    return f"FY {year}"
 
 
 def _period_matches(text: str) -> list[tuple[int, int, str]]:
     """Every period the text states, with its span, earliest first."""
 
     found: list[tuple[int, int, str]] = []
+    for match in _MONTHS_ENDED.finditer(text):
+        month = _MONTHS[match.group(2).lower()[:3]]
+        label = _months_ended_label(match.group(1).lower(), month, match.group(3))
+        found.append((match.start(), match.end(), label))
+    for match in _SHORT_YEAR_QUARTER.finditer(text):
+        quarter = match.group(1) or match.group(2)
+        found.append((match.start(), match.end(), f"Q{quarter} 20{match.group(3)}"))
+    for match in _SHORT_FISCAL_YEAR.finditer(text):
+        if not any(start <= match.start() < end for start, end, _ in found):
+            found.append((match.start(), match.end(), f"FY 20{match.group(1)}"))
     for match in _WORDED_QUARTER.finditer(text):
-        quarter = _ORDINAL_QUARTERS[match.group(1).lower()]
-        found.append((match.start(), match.end(), f"Q{quarter} {match.group(2)}"))
+        if not any(start <= match.start() < end for start, end, _ in found):
+            quarter = _ORDINAL_QUARTERS[match.group(1).lower()]
+            found.append((match.start(), match.end(), f"Q{quarter} {match.group(2)}"))
     for match in _WORDED_YEAR.finditer(text):
-        found.append((match.start(), match.end(), f"FY {match.group(1)}"))
+        if not any(start <= match.start() < end for start, end, _ in found):
+            found.append((match.start(), match.end(), f"FY {match.group(1)}"))
     for pattern in _PERIOD_PATTERNS:
         for match in pattern.finditer(text):
             if any(start <= match.start() and match.end() <= end for start, end, _ in found):
@@ -224,7 +263,16 @@ def _table_context(cells: list[dict[str, Any]], cell: dict[str, Any], caption: s
         key=lambda item: int(item["column"]),
         reverse=True,
     )
-    parts = [str(item["text"]) for item in (*above[:2], *left[:2])]
+    # The column's header and the table's corner cell ("(mn)", "SAR million") apply to
+    # every value below and beside them, however far down the row is.
+    header = above[-1:] if len(above) > 2 else []
+    corner = [
+        item
+        for item in cells
+        if int(item["row"]) == 0 and int(item["column"]) == 0 and item.get("text")
+        and item is not cell and column > 0
+    ]
+    parts = [str(item["text"]) for item in (*above[:2], *header, *left[:2], *corner)]
     if caption:
         parts.append(caption)
     return " | ".join(parts)

@@ -1,0 +1,176 @@
+{
+  "id": "alrajhi-4q2025-earnings",
+  "company": "Al Rajhi Bank",
+  "document": "4Q 2025 earnings release",
+  "sourceUrl": "https://alrajhibank.com.sa/-/media/Project/AlRajhi/ARBRevamp/Investor-Relation/Financial-Materials/2025/ARB-4Q2025-Earnings-Release.pdf",
+  "pages": [
+    [
+      {
+        "id": "heading",
+        "text": "FY 2025 Financial Results Highlights"
+      },
+      {
+        "id": "roe",
+        "text": "Market leading return on equity at 23.4%"
+      },
+      {
+        "id": "npl",
+        "text": "Credit Quality remains healthy with NPL ratio of 0.75% and NPL coverage ratio of 152%"
+      }
+    ],
+    [
+      {
+        "id": "income-statement",
+        "table": [
+          [
+            "(mn)",
+            "FY 25",
+            "FY 24",
+            "YoY",
+            "4Q 25",
+            "3Q 25",
+            "QoQ",
+            "4Q 24",
+            "YoY"
+          ],
+          [
+            "Total operating income",
+            "39,094",
+            "32,055",
+            "+22.0%",
+            "10,409",
+            "9,882",
+            "+5.3%",
+            "8,750",
+            "+19.0%"
+          ],
+          [
+            "Net income for the period after Zakat",
+            "24,792",
+            "19,722",
+            "+25.7%",
+            "6,375",
+            "6,360",
+            "+0.2%",
+            "5,516",
+            "+15.6%"
+          ],
+          [
+            "Return on equity",
+            "23.36%",
+            "21.06%",
+            "+2.30%",
+            "22.84%",
+            "23.63%",
+            "-0.79%",
+            "22.72%",
+            "+0.12%"
+          ]
+        ]
+      }
+    ]
+  ],
+  "expectedReadings": [
+    {
+      "block": "income-statement",
+      "displayed": "39,094",
+      "period": "FY 2025",
+      "scale": 1000000
+    },
+    {
+      "block": "income-statement",
+      "displayed": "32,055",
+      "period": "FY 2024",
+      "scale": 1000000
+    },
+    {
+      "block": "income-statement",
+      "displayed": "10,409",
+      "period": "Q4 2025",
+      "scale": 1000000
+    },
+    {
+      "block": "income-statement",
+      "displayed": "9,882",
+      "period": "Q3 2025",
+      "scale": 1000000
+    },
+    {
+      "block": "income-statement",
+      "displayed": "5,516",
+      "period": "Q4 2024",
+      "scale": 1000000
+    },
+    {
+      "block": "income-statement",
+      "displayed": "23.36%",
+      "period": "FY 2025"
+    },
+    {
+      "block": "roe",
+      "displayed": "23.4%",
+      "period": null
+    }
+  ],
+  "modelAnswer": [
+    {
+      "id": "roe-fy",
+      "name": "Return on equity",
+      "block": "income-statement",
+      "displayed": "23.36%",
+      "value": 23.36,
+      "unit": {
+        "kind": "percentage",
+        "code": "%",
+        "scaleFactor": 0.01
+      },
+      "period": "FY 2025"
+    },
+    {
+      "id": "roe-q4",
+      "name": "Return on equity",
+      "block": "income-statement",
+      "displayed": "22.84%",
+      "value": 22.84,
+      "unit": {
+        "kind": "percentage",
+        "code": "%",
+        "scaleFactor": 0.01
+      },
+      "period": "Q4 2025"
+    }
+  ],
+  "wrongAnswers": [
+    {
+      "why": "a year the table never states",
+      "metric": "roe-fy",
+      "change": {
+        "period": "FY 2023"
+      },
+      "error": "period 'FY 2023' is not stated"
+    },
+    {
+      "why": "a quarter the table never states",
+      "metric": "roe-q4",
+      "change": {
+        "period": "Q2 2025"
+      },
+      "error": "period 'Q2 2025' is not stated"
+    },
+    {
+      "why": "an amount in riyals where the excerpt names no currency",
+      "metric": "roe-fy",
+      "change": {
+        "displayed": "24,792",
+        "value": 24792,
+        "unit": {
+          "kind": "currency",
+          "code": "SAR",
+          "scaleFactor": 1000000
+        }
+      },
+      "error": "currency SAR is not stated"
+    }
+  ],
+  "fallbackDeck": null
+}
