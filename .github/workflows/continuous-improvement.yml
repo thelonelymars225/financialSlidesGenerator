@@ -57,7 +57,12 @@ jobs:
       - name: Audit Python dependencies
         run: |
           uv export --all-packages --no-dev --no-emit-workspace --frozen --output-file /tmp/requirements.txt
-          uv tool run pip-audit --requirement /tmp/requirements.txt --no-deps --disable-pip
+          # GHSA-rr9w-vmjp-9cg9 (CVE-2026-137940): Pillow's ImageMath integer divide and
+          # modulo can crash on a crafted TIFF. Nothing here calls ImageMath (our code,
+          # pdfplumber and pdfminer were searched), and Pillow 13.0.0 has no fixed release
+          # yet. Remove this ignore once Pillow ships a fix and uv.lock is updated.
+          uv tool run pip-audit --requirement /tmp/requirements.txt --no-deps --disable-pip \
+            --ignore-vuln GHSA-rr9w-vmjp-9cg9
 
       - name: Check source
         run: pnpm check
