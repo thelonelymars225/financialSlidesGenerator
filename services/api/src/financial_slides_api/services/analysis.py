@@ -2,13 +2,14 @@
 
 import asyncio
 import os
-import re
 from collections.abc import Callable, Iterable, Sequence
+from copy import deepcopy
 from json import loads
 from pathlib import Path
 from time import perf_counter
 from typing import Any
 
+from financial_slides_worker.extraction.finance_numbers import enrich_financial_numbers
 from jsonschema import Draft202012Validator
 
 from financial_slides_api.domain.analysis import (
@@ -39,17 +40,6 @@ from financial_slides_api.ports.analysis import AnalysisProvider
 
 MAX_FEEDBACK_ERRORS = 20
 MAX_ANALYSIS_INPUT_CHARACTERS = 400_000
-SCALE_FACTORS = {
-    "k": 1_000,
-    "thousand": 1_000,
-    "m": 1_000_000,
-    "million": 1_000_000,
-    "bn": 1_000_000_000,
-    "billion": 1_000_000_000,
-}
-_GENERIC_NUMBER = re.compile(
-    r"(?<![\w$€£])(?P<open>\()?(?P<number>\d[\d,]*(?:\.\d+)?)(?P<close>\))?(?![\w%])"
-)
 
 
 def _default_contracts_dir() -> Path:
@@ -65,58 +55,6 @@ def _validator(schema_path: Path) -> Draft202012Validator:
     except (OSError, ValueError) as error:
         raise RuntimeError(f"unable to load contract schema: {schema_path.name}") from error
     return Draft202012Validator(schema)
-
-
-def _text_numbers(text: str) -> tuple[SourceNumber, ...]:
-    numbers: list[SourceNumber] = []
-    for line in text.splitlines() or (text,):
-        period_match = re.search(r"\bQ[1-4]\s+20\d{2}\b", line, flags=re.IGNORECASE)
-        period = period_match.group(0) if period_match else None
-        typed: list[tuple[tuple[int, int], SourceNumber]] = []
-        for currency in re.finditer(
-            r"\$\s*(?P<number>\d[\d,]*(?:\.\d+)?)\s*(?P<scale>billion|million|thousand|bn|m|k)?",
-            line,
-            flags=re.IGNORECASE,
-        ):
-            scale_label = (currency.group("scale") or "").lower()
-            scale = SCALE_FACTORS.get(scale_label, 1)
-            value = float(currency.group("number").replace(",", "")) * scale
-            typed.append(
-                (
-                    currency.span(),
-                    SourceNumber(currency.group(0), value, None, "USD", scale, period),
-                )
-            )
-        for percentage in re.finditer(r"(?P<number>\d+(?:\.\d+)?)\s*%", line):
-            typed.append(
-                (
-                    percentage.span(),
-                    SourceNumber(
-                        percentage.group(0),
-                        float(percentage.group("number")) / 100,
-                        "%",
-                        None,
-                        0.01,
-                        period,
-                    ),
-                )
-            )
-        occupied = [span for span, _ in typed]
-        if period_match:
-            occupied.append(period_match.span())
-        generic: list[tuple[tuple[int, int], SourceNumber]] = []
-        for match in _GENERIC_NUMBER.finditer(line):
-            if any(start <= match.start() and match.end() <= end for start, end in occupied):
-                continue
-            displayed = match.group(0)
-            value = float(match.group("number").replace(",", ""))
-            if match.group("open") and match.group("close"):
-                value = -value
-            generic.append(
-                (match.span(), SourceNumber(displayed, value, None, None, None, period))
-            )
-        numbers.extend(number for _, number in sorted(typed + generic))
-    return tuple(numbers)
 
 
 def _numeric_values(block: dict[str, Any]) -> tuple[SourceNumber, ...]:
@@ -136,7 +74,7 @@ def _numeric_values(block: dict[str, Any]) -> tuple[SourceNumber, ...]:
         )
         for value in values
     )
-    return structured or _text_numbers(_block_text(block))
+    return structured
 
 
 def _block_text(block: dict[str, Any]) -> str:
@@ -158,6 +96,10 @@ def build_analysis_request(
     """Keep numeric evidence, nearby context, and narrative within an input budget."""
 
     profile, constraints = resolve_density_profile(density)
+    # One reader finds the figures: the extraction step's. Blocks it has already read
+    # keep their figures; any it has not (a document built elsewhere) are read the
+    # same way here, never by a second set of rules.
+    document = enrich_financial_numbers(deepcopy(document))
 
     all_blocks = tuple(
         AnalysisSourceBlock(

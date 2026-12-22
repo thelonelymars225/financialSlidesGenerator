@@ -76,12 +76,19 @@ def _period(text: str) -> str | None:
 
 
 def _figure_period(
-    text: str, start: int, end: int, periods: list[tuple[int, int, str]], fallback: str | None
+    text: str,
+    start: int,
+    end: int,
+    periods: list[tuple[int, int, str]],
+    fallback: str | None,
+    figure_starts: tuple[int, ...] = (),
 ) -> str | None:
     """Pick the period stated nearest a figure within its sentence.
 
     "$104.7 billion (FY 2025) / $25.1 billion (Q4)" gives FY 2025 and Q4 2025, not
     FY 2025 twice; a bare "Q4" takes the year only when the text states one year.
+    A period after another figure belongs to that figure: in "Revenue for FY 2025 was
+    $1,240, up from $1,105 in FY 2024", $1,240 is FY 2025 and $1,105 is FY 2024.
     """
 
     bare = _BARE_QUARTER_AFTER.match(text[end:])
@@ -96,7 +103,9 @@ def _figure_period(
     after = [
         label
         for period_start, _, label in periods
-        if period_start >= end and not _SENTENCE_BREAK.search(text[end:period_start])
+        if period_start >= end
+        and not _SENTENCE_BREAK.search(text[end:period_start])
+        and not any(end <= other < period_start for other in figure_starts)
     ]
     if after:
         return after[0]
@@ -135,6 +144,14 @@ def _numbers(text: str, context: str = "") -> list[dict[str, Any]]:
     context_currency = _currency(combined)
     context_scale = _scale(combined)
     occupied_periods = [(start, end) for start, end, _ in periods]
+    figure_starts = tuple(
+        match.start()
+        for match in _NUMBER.finditer(text)
+        if not any(
+            start <= match.start("number") and match.end("number") <= end
+            for start, end in occupied_periods
+        )
+    )
     values: list[dict[str, Any]] = []
 
     for match in _NUMBER.finditer(text):
@@ -145,6 +162,9 @@ def _numbers(text: str, context: str = "") -> list[dict[str, Any]]:
 
         suffix = (match.group("suffix") or "").lower()
         displayed = match.group(0).strip()
+        if match.group("number").endswith(","):
+            # "$1,240, up from" ends the figure at its last digit, not at the comma.
+            displayed = displayed.rstrip(", ")
         has_context = bool(
             match.group("currency")
             or suffix
@@ -174,7 +194,9 @@ def _numbers(text: str, context: str = "") -> list[dict[str, Any]]:
                 value["scaleFactor"] = scale
             if currency:
                 value["currency"] = currency
-        period = _figure_period(text, match.start(), match.end(), periods, fallback)
+        period = _figure_period(
+            text, match.start(), match.end(), periods, fallback, figure_starts
+        )
         if period:
             value["period"] = period
         values.append(value)
