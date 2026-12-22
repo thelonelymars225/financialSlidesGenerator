@@ -25,6 +25,7 @@ from financial_slides_api.domain.analysis import (
     stated_scale,
     with_stated_scale,
 )
+from financial_slides_api.domain.facts import cited_text, figure_errors
 
 _QUARTER = re.compile(r"\bQ[1-4]\s+20\d{2}\b", flags=re.IGNORECASE)
 _YEAR = re.compile(r"\b(?:FY\s?)?20\d{2}\b", flags=re.IGNORECASE)
@@ -236,17 +237,36 @@ def _block_facts(block: AnalysisSourceBlock, header: str | None) -> list[_Fact]:
             # ("Q1 2026 | $2.2m"), not one that opens a wrapped line of prose.
             label = own_label or lead or (header if segment.strip() else None)
             stated = _stated_period(following, line) or _stated_period(segment, line)
-            if number.period:
-                # Validation holds metrics to the period extraction recorded; a figure
-                # whose wording names another period is left out rather than guessed.
-                period = number.period if stated in (None, number.period) else None
-            elif stated or _SHORT_QUARTER.search(following):
-                period = stated  # a bare "Q4" whose year the line doesn't give stays unset
+            if stated or _SHORT_QUARTER.search(following):
+                # The words beside a figure decide its period, as the figure checks
+                # read them; a bare "Q4" whose year the line doesn't give stays unset.
+                period = stated
             else:
-                period = _unique_year(line) or _unique_year(block.text)
+                period = number.period or _unique_year(line) or _unique_year(block.text)
             if label and period:
                 facts.append(_Fact(block, number, label, period))
     return facts
+
+
+def _metric(fact: _Fact) -> dict:
+    unit = _unit(fact.number)
+    return {
+        "name": fact.label,
+        "displayedValue": fact.number.displayed_value,
+        "value": fact.number.value / unit["scaleFactor"],
+        "normalizedValue": fact.number.value,
+        "unit": unit,
+        "period": _period(fact.period),
+    }
+
+
+def _passes_figure_checks(fact: _Fact, request: AnalysisRequest) -> bool:
+    """Keep only figures that pass the same checks as the model's figures."""
+
+    texts = {(block.page_number, block.block_id): block.text for block in request.blocks}
+    evidence = [{"pageNumber": fact.block.page_number, "blockId": fact.block.block_id}]
+    cited = cited_text(evidence, texts)
+    return cited is not None and not figure_errors(_metric(fact), cited)
 
 
 def _spread_across_pages(facts: list[_Fact], limit: int) -> list[_Fact]:
@@ -285,7 +305,7 @@ class DeterministicAnalysisProvider:
                 # One slide per measure and period: the same figure is often stated
                 # twice (in two currencies, or in a table and in the narrative).
                 key = (fact.label.lower(), fact.period.upper())
-                if key not in seen:
+                if key not in seen and _passes_figure_checks(fact, request):
                     seen.add(key)
                     facts.append(fact)
             headers[block.page_number] = _header(block) or headers.get(block.page_number)
@@ -299,9 +319,9 @@ class DeterministicAnalysisProvider:
         scale = stated_scale(block.text for block in request.blocks)
         metrics, findings, intents = [], [], []
         for index, fact in enumerate(facts, start=1):
-            unit = _unit(fact.number)
-            displayed = fact.number.displayed_value
-            value = fact.number.value
+            metric = _metric(fact)
+            unit = metric["unit"]
+            displayed = metric["displayedValue"]
             if fact.number.currency and not fact.number.scale_factor:
                 displayed = with_stated_scale(displayed, scale)
             suffix = f"{fact.block.block_id}-{index}"
@@ -320,8 +340,8 @@ class DeterministicAnalysisProvider:
                     "id": metric_id,
                     "name": fact.label,
                     "displayedValue": displayed,
-                    "value": value / unit["scaleFactor"],
-                    "normalizedValue": value,
+                    "value": metric["value"],
+                    "normalizedValue": metric["normalizedValue"],
                     "unit": unit,
                     "period": _period(fact.period),
                     "evidence": evidence,
